@@ -19,6 +19,8 @@ import StandbyEditor, { standbyThemeOf } from '../components/StandbyEditor.jsx';
 import { standbySlide, churchStage, withChurchTexts, applyDesign, designOf, churchImageId, countActive, timeTarget, COUNT_MINUTES } from '../lib/standby.js';
 
 const CHANNEL = 'idd-present';
+// Identifica esta pantalla de Proyectar ante el servidor (si hay varias abiertas, manda la que proyecta).
+const PRESENTER_ID = Math.random().toString(36).slice(2, 12);
 const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n']);
 const PREV_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p']);
 const QUICK = [
@@ -181,7 +183,13 @@ export default function Presenter({ kind, id, query }){
   useEffect(() => { if (focusSong.current == null || !songs) return; const si = songs.findIndex(x => String(x.id) === String(focusSong.current)); focusSong.current = null; const st = slides.findIndex(x => x.song === si); setIndex(st >= 0 ? st : 0); }, [slides]);
 
   // ---- Músicos: repertorio con acordes y posición en vivo (tablets, teléfonos y segundo Chromecast) ----
-  const liveGroup = groupId || groups[0]?.id || null;
+  // Grupo cuyos músicos reciben la proyección: el del culto/canción; en proyección libre se puede elegir.
+  const [musGroup, setMusGroup] = useState(() => { try { return localStorage.getItem('idd_live_group') || null; } catch { return null; } });
+  const pickMusGroup = g => { setMusGroup(g); try { localStorage.setItem('idd_live_group', g); } catch { /* */ } };
+  const liveGroup = (kind === 'free' && musGroup && groups.some(g => g.id === musGroup) ? musGroup : null) || groupId || groups[0]?.id || null;
+  const [liveInfo, setLiveInfo] = useState(null);   // { owner, by, listeners } según la última respuesta del servidor
+  const liveReply = r => { if (r) setLiveInfo({ owner: r.owner !== false, by: r.by || '', listeners: r.listeners ?? 0 }); return r; };
+  const firstPub = useRef({ pos: true, setlist: true });
   // Los músicos reciben los acordes en el TONO DEL CULTO (el que eligieron en el repertorio), no en el original.
   const setlistBody = useMemo(() => songs && { title, songs: songs.map(s => {
     const steps = s.performance_key && s.original_key ? keyDistance(s.original_key, s.performance_key) : 0;
@@ -196,17 +204,29 @@ export default function Presenter({ kind, id, query }){
   const posKey = JSON.stringify(posBody);
   const publishedRef = useRef({});
   publishedRef.current = { setlist: setlistBody, pos: posBody };
-  useEffect(() => { if (liveGroup && setlistBody) { const t = setTimeout(() => publishLive(liveGroup, { setlist: setlistBody }), 250); return () => clearTimeout(t); } }, [liveGroup, setlistBody]);
-  useEffect(() => { if (liveGroup && songs) publishLive(liveGroup, { pos: posBody }); }, [liveGroup, posKey]);
+  // take = la persona hizo algo (cargó el culto, sumó/movió canciones, cambió de diapositiva o de grupo): esta pantalla
+  // pasa a mandar. Al abrir una proyección vacía no se pisa a otra pantalla que ya esté proyectando.
+  useEffect(() => {
+    if (!liveGroup || !setlistBody) return;
+    const take = !firstPub.current.setlist || setlistBody.songs.length > 0;
+    const t = setTimeout(() => { firstPub.current.setlist = false; publishLive(liveGroup, { setlist: setlistBody, pos: publishedRef.current.pos, from: PRESENTER_ID, take }).then(liveReply); }, 250);
+    return () => clearTimeout(t);
+  }, [liveGroup, setlistBody]);
+  useEffect(() => {
+    if (!liveGroup || !songs) return;
+    const take = !firstPub.current.pos; firstPub.current.pos = false;
+    publishLive(liveGroup, { pos: posBody, from: PRESENTER_ID, take }).then(liveReply);
+  }, [liveGroup, posKey]);
+  const takeLive = () => liveGroup && publishLive(liveGroup, { setlist: publishedRef.current.setlist, pos: publishedRef.current.pos, from: PRESENTER_ID, take: true }).then(liveReply);
   useEffect(() => {
     if (!liveGroup) return;
     musicCast.setInit({ type: 'live', groupId: liveGroup });
     // Latido cada 15 s con la posición; si el servidor se reinició (perdió el repertorio) lo pide y se reenvía.
     const t = setInterval(async () => {
-      const r = await publishLive(liveGroup, { pos: publishedRef.current.pos });
-      if (r?.needSetlist && publishedRef.current.setlist) publishLive(liveGroup, { setlist: publishedRef.current.setlist });
+      const r = liveReply(await publishLive(liveGroup, { pos: publishedRef.current.pos, from: PRESENTER_ID }));
+      if (r?.needSetlist && publishedRef.current.setlist) publishLive(liveGroup, { setlist: publishedRef.current.setlist, pos: publishedRef.current.pos, from: PRESENTER_ID }).then(liveReply);
     }, 15000);
-    return () => { clearInterval(t); publishLive(liveGroup, { pos: { ...publishedRef.current.pos, what: 'espera' } }); };
+    return () => { clearInterval(t); publishLive(liveGroup, { pos: { ...publishedRef.current.pos, what: 'espera' }, from: PRESENTER_ID }); };
   }, [liveGroup]);
 
   const set = patch => setSettings(s => ({ ...s, ...patch }));
@@ -318,7 +338,10 @@ export default function Presenter({ kind, id, query }){
         </div>
       </aside>
       <main className="present-main">
-        <div className={`live-tag ${live.what}`}><Radio size={13} /> En el proyector: <b>{liveLabel}</b>{cast.status === 'connected' && <span className="muted"> · transmitiendo a TV</span>}</div>
+        <div className={`live-tag ${live.what}`}><Radio size={13} /> En el proyector: <b>{liveLabel}</b>{cast.status === 'connected' && <span className="muted"> · transmitiendo a TV</span>}
+          {liveInfo && liveInfo.owner && <span className="muted live-mus" title="Tablets y teléfonos de los músicos que siguen esta proyección"> · Músicos ({groups.find(g => g.id === liveGroup)?.name || 'grupo'}): <b>{liveInfo.listeners}</b> {liveInfo.listeners === 1 ? 'conectado' : 'conectados'}</span>}</div>
+        {liveInfo && !liveInfo.owner && <div className="live-warn">Otra pantalla de Proyectar{liveInfo.by ? ` (${liveInfo.by})` : ''} está mandando la letra a los músicos de este grupo.
+          <button className="btn gold sm" onClick={takeLive}>Que los músicos sigan esta pantalla</button></div>}
         <div className="stage-frame" ref={stageRef} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); go(e.clientX - r.left > r.width / 3 ? 1 : -1); }}>
           <Stage slide={live.slide} theme={live.theme} settings={settings} />
         </div>
@@ -348,7 +371,7 @@ export default function Presenter({ kind, id, query }){
         onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
       {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
-      {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} onClose={() => setPanel(null)} />}
+      {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} groups={groups} onGroup={kind === 'free' ? pickMusGroup : null} listeners={liveInfo?.owner ? liveInfo.listeners : null} onClose={() => setPanel(null)} />}
     </div>
   </div>;
 }

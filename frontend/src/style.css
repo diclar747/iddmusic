@@ -413,3 +413,20 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .lc-item:hover{border-color:var(--gold)}
 .lc-t{display:grid;min-width:0}.lc-t b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lc-t small{color:var(--muted)}
 .lc-v{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+
+/* Músicos: en línea / en pausa y buscador del cancionero */
+.mus-status.paused{color:#f2c14e;background:#f2c14e1f}
+.mus-go{display:inline-flex;align-items:center;gap:6px}
+.btn.sm.mus-go:not(.ghost-dark){background:#3ecf8e;border-color:#3ecf8e;color:#06281a;font-weight:700}
+.mus-paused{margin:10px 12px 0;padding:10px 14px;border-radius:10px;background:#f2c14e1a;border:1px solid #f2c14e55;color:#f6e3b0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14.5px}
+.mus-paused span{flex:1;min-width:200px}.mus-paused b{color:#fff}
+.mus-paused .btn{background:#3ecf8e;border-color:#3ecf8e;color:#06281a;font-weight:700;display:inline-flex;align-items:center;gap:6px}
+.mus-finder{margin:10px 12px 0;padding:10px;border-radius:12px;background:#111a29;border:1px solid #2b3a50;display:grid;gap:8px}
+.mus-finder-bar{display:flex;align-items:center;gap:8px;color:#8fa0b6}
+.mus-finder-bar input{flex:1;background:#0b1422;border:1px solid #33445a;color:#e6ecf4;border-radius:9px;padding:9px 11px;font:inherit;font-size:15px}
+.mus-finder-list{display:grid;gap:4px;max-height:45vh;overflow:auto}
+.mus-finder-list button{display:grid;text-align:left;gap:2px;background:#ffffff08;border:1px solid #ffffff12;color:#e6ecf4;border-radius:9px;padding:8px 11px;font:inherit;cursor:pointer}
+.mus-finder-list button:hover{border-color:var(--gold-2)}
+.mus-finder-list small{color:#8fa0b6;font-size:12px}
+.live-mus b{color:#3ecf8e}
+.live-warn{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#f2c14e1a;border:1px solid #f2c14e55;color:#f6e3b0;font-size:13.5px;max-width:min(100%,900px)}

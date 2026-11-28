@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Guitar, Minus, Plus, Maximize, Radio, Eye, EyeOff, Crosshair, Sun, Type, WifiOff, Loader2 } from 'lucide-react';
+import { ArrowLeft, Guitar, Minus, Plus, Maximize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, Search, X } from 'lucide-react';
+import { api } from '../api.js';
 import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord } from '../lib/chart.js';
 import { subscribeLive, groupLiveList } from '../lib/live.js';
@@ -22,8 +23,12 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [setlist, setSetlist] = useState(null);
   const [pos, setPos] = useState(null);
   const [status, setStatus] = useState('idle');
-  const [view, setView] = useState(null);           // índice de canción elegida a mano (null = sigue el vivo)
-  const [follow, setFollow] = useState(true);
+  // En pausa el músico mira lo que quiera (otra canción del repertorio o del cancionero) sin que la proyección
+  // lo mueva; «En línea» lo devuelve a la canción y la sección que se están proyectando.
+  const [paused, setPaused] = useState(false);
+  const [view, setView] = useState(null);           // índice del repertorio elegido en pausa (null = la canción en vivo)
+  const [extra, setExtra] = useState(null);         // canción del cancionero abierta en pausa
+  const [finder, setFinder] = useState(false);
   const [size, setSize] = useState(() => pref('idd_mus_size', tv ? 30 : 20));
   const [chords, setChords] = useState(() => pref('idd_mus_chords', true));
   const [shifts, setShifts] = useState(() => pref('idd_mus_shift2', {}));
@@ -66,27 +71,29 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
 
   useEffect(() => {
     if (!ready || !groupId) return;
-    setSetlist(null); setPos(null); setView(null);
+    setSetlist(null); setPos(null); setView(null); setExtra(null); setPaused(false);
     return subscribeLive(groupId, { onSetlist: setSetlist, onPos: setPos, onEnd: () => { setSetlist(null); setPos(null); }, onStatus: setStatus });
   }, [ready, groupId]);
 
   const byId = pos?.songId != null && setlist?.songs ? setlist.songs.findIndex(s => s.id === pos.songId) : -1;
   const liveSong = byId >= 0 ? byId : pos?.song ?? 0;
-  const shown = follow || view === null ? liveSong : view;
-  const song = setlist?.songs?.[shown];
+  const shown = paused && view !== null ? view : liveSong;
+  const song = paused && extra ? extra : setlist?.songs?.[shown];
   const shift = song ? shifts[song.id] || 0 : 0;
   const sections = useMemo(() => song ? transposeSections(song.lyrics_sections, shift) : [], [song, shift]);
-  const isLiveSong = shown === liveSong;
+  const isLiveSong = !extra && shown === liveSong;
   const activeSec = isLiveSong && pos?.what === 'cancion' ? pos.sec ?? -1 : -1;
+  const liveTitle = setlist?.songs?.[liveSong]?.title;
+  const liveLabel = pos?.what === 'cancion' ? (pos.slideKind === 'title' ? 'portada' : pos.label || '') : (WHAT[pos?.what] || '').toLowerCase();
   const key = song?.original_key ? transposeChord(song.original_key, shift) : null;
 
   // Lleva la sección en vivo a la vista.
   useEffect(() => {
-    if (!follow) return;
+    if (paused) return;
     const el = bodyRef.current?.querySelector('.chart-sec.live');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: tv ? 'center' : 'start' });
     else if (pos?.what === 'cancion' && pos.slideKind === 'title') bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeSec, shown, follow, pos?.slideKind]);
+  }, [activeSec, shown, paused, pos?.slideKind]);
 
   // Pantalla siempre encendida en tablets/teléfonos.
   useEffect(() => {
@@ -100,9 +107,14 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   }, [awake]);
 
   const setShift = d => song && setShifts(s => ({ ...s, [song.id]: ((s[song.id] || 0) + d + 12) % 12 }));
-  const pick = i => { setView(i); setFollow(i === liveSong); };
+  // Tocar otra canción del repertorio pone en pausa; tocar la que está en vivo vuelve en línea.
+  const pick = i => { setExtra(null); if (i === liveSong && !paused) return; setView(i); setPaused(i !== liveSong); if (i === liveSong) setView(null); };
+  const pause = () => { setPaused(true); setView(liveSong); };
+  const online = () => { setPaused(false); setView(null); setExtra(null); setFinder(false); };
+  const openExtra = async id => { try { const s = await api(`/songs/${id}`); setExtra(s); setPaused(true); setFinder(false); bodyRef.current?.scrollTo({ top: 0 }); } catch { /* */ } };
   const groupName = sessions?.find(s => s.group_id === groupId)?.group_name;
   const nextSong = setlist?.songs?.[shown + 1];
+  const otherLive = sessions?.find(x => x.active && x.group_id !== groupId);
 
   if (receiver && !ready) return <div className="mus tv"><div className="mus-wait"><Guitar size={40} /><b>Vista de músicos</b><span>Conectando con la proyección…</span></div></div>;
 
@@ -112,7 +124,10 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
       <div className="mus-title"><b><Guitar size={16} /> Músicos</b>
         {sessions?.length > 1 ? <select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); }}>{sessions.map(s => <option key={s.group_id} value={s.group_id}>{s.active ? '● ' : ''}{s.group_name}</option>)}</select> : <small>{groupName}</small>}
       </div>
-      <span className={`mus-status ${status}`}>{status === 'live' ? (setlist ? <><Radio size={13} /> En vivo</> : 'Esperando proyección') : status === 'offline' ? <><WifiOff size={13} /> Reconectando…</> : status === 'denied' ? 'Sin acceso' : <Loader2 className="spin" size={13} />}</span>
+      <span className={`mus-status ${paused ? 'paused' : status}`} title={pos?.by ? `Proyecta: ${pos.by}` : undefined}>{paused ? <><Pause size={13} /> En pausa</> : status === 'live' ? (setlist ? <><Radio size={13} /> En línea</> : 'Esperando proyección') : status === 'offline' ? <><WifiOff size={13} /> Reconectando…</> : status === 'denied' ? 'Sin acceso' : <Loader2 className="spin" size={13} />}</span>
+      {setlist && (paused ? <button className="btn sm mus-go" onClick={online}><Play size={14} /> En línea</button>
+        : <button className="btn sm ghost-dark mus-go" onClick={pause} title="Dejar de seguir la proyección para mirar o buscar otra canción"><Pause size={14} /> Pausa</button>)}
+      <button className={`icon-btn dark ${finder ? 'on' : ''}`} onClick={() => setFinder(f => !f)} title="Buscar una canción en el cancionero (pone en pausa)"><Search size={16} /></button>
       <div className="mus-tools">
         <button className="icon-btn dark" onClick={() => setShift(-1)} title="Bajar medio tono"><Minus size={16} /></button>
         <span className="mus-key" title="Tono">{key || '—'}{shift ? <small> ({shift > 6 ? shift - 12 : `+${shift}`})</small> : null}</span>
@@ -120,34 +135,53 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
         <button className="icon-btn dark" onClick={() => setSize(s => Math.max(12, s - 2))} title="Letra más chica"><Type size={13} /></button>
         <button className="icon-btn dark" onClick={() => setSize(s => Math.min(48, s + 2))} title="Letra más grande"><Type size={19} /></button>
         <button className={`icon-btn dark ${chords ? 'on' : ''}`} onClick={() => setChords(c => !c)} title={chords ? 'Ocultar acordes' : 'Mostrar acordes'}>{chords ? <Eye size={16} /> : <EyeOff size={16} />}</button>
-        <button className={`icon-btn dark ${follow ? 'on' : ''}`} onClick={() => { setFollow(true); setView(null); }} title="Seguir la proyección"><Crosshair size={16} /></button>
         {'wakeLock' in navigator && <button className={`icon-btn dark ${awake ? 'on' : ''}`} onClick={() => setAwake(a => !a)} title="Mantener la pantalla encendida"><Sun size={16} /></button>}
         <button className="icon-btn dark" onClick={() => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {})} title="Pantalla completa"><Maximize size={16} /></button>
       </div>
     </header>}
 
-    {setlist?.songs?.length > 0 && !tv && <nav className="mus-setlist">{setlist.songs.map((s, i) => <button key={s.id} className={`${i === shown ? 'on' : ''} ${i === liveSong ? 'live' : ''}`} onClick={() => pick(i)}>
+    {setlist?.songs?.length > 0 && !tv && <nav className="mus-setlist">{setlist.songs.map((s, i) => <button key={s.id} className={`${i === shown && !extra ? 'on' : ''} ${i === liveSong ? 'live' : ''}`} onClick={() => pick(i)}>
       <span>{i + 1}</span>{s.title}{i === liveSong && <Radio size={11} />}</button>)}</nav>}
 
-    {pos && pos.what !== 'cancion' && <div className={`mus-banner ${pos.what}`}>
+    {finder && !tv && <SongFinder onPick={openExtra} onClose={() => setFinder(false)} />}
+    {paused && !tv && <div className="mus-paused"><Pause size={15} /><span>En pausa · la proyección va por <b>{liveTitle || '—'}</b>{liveLabel ? ` (${liveLabel})` : ''}{extra ? <> · estás viendo <b>{extra.title}</b> del cancionero</> : null}</span>
+      <button className="btn sm" onClick={online}><Play size={14} /> Volver en línea</button></div>}
+    {!paused && pos && pos.what !== 'cancion' && <div className={`mus-banner ${pos.what}`}>
       <b>{WHAT[pos.what] || 'En pantalla'}</b>
       {pos.text && <span>{pos.text.lines?.join(' ')}{pos.text.reference && <em> — {pos.text.reference}</em>}</span>}
       {pos.name && <span>{pos.name}</span>}
     </div>}
-    {!follow && !isLiveSong && <button className="mus-back" onClick={() => { setFollow(true); setView(null); }}><Crosshair size={14} /> Volver a la canción en vivo{setlist?.songs?.[liveSong] ? `: ${setlist.songs[liveSong].title}` : ''}</button>}
 
     <main className="mus-body" ref={bodyRef}>
       {!groupId && sessions && <div className="mus-wait"><Guitar size={36} /><b>No pertenecés a ningún grupo todavía</b></div>}
-      {groupId && !setlist && <div className="mus-wait"><Guitar size={36} /><b>Esperando la proyección{groupName ? ` de ${groupName}` : ''}</b><span>Cuando alguien proyecte desde IDD Music, acá aparece la canción con acordes y se va siguiendo sola.</span></div>}
+      {groupId && !setlist && !extra && <div className="mus-wait"><Guitar size={36} /><b>Esperando la proyección{groupName ? ` de ${groupName}` : ''}</b><span>Cuando alguien proyecte desde IDD Music, acá aparece la canción con acordes y se va siguiendo sola.</span>
+        {otherLive && <button className="btn gold sm" onClick={() => { manual.current = false; setGroupId(otherLive.group_id); }}><Radio size={14} /> Ahora proyecta {otherLive.group_name}: seguir</button>}</div>}
       {song && <>
         <div className="mus-head">
           <h1>{song.title}</h1>
-          <div className="mus-meta">{key && <span>Tono <b>{key}</b>{song.service_key && !shift ? ' (del culto)' : ''}</span>}{song.tempo_bpm && <span>{song.tempo_bpm} BPM</span>}{song.time_signature && <span>{song.time_signature}</span>}{song.author && <span>{song.author}</span>}
+          <div className="mus-meta">{key && <span>Tono <b>{key}</b>{song.service_key && !shift ? ' (del culto)' : ''}</span>}{song.tempo_bpm && <span>{song.tempo_bpm} BPM</span>}{song.time_signature && <span>{song.time_signature}</span>}{song.author && <span>{song.author}</span>}{extra && <span>Del cancionero{extra.group_name ? ` · ${extra.group_name}` : ''}</span>}
             {tv && setlist.songs.length > 1 && <span>{shown + 1}/{setlist.songs.length}</span>}</div>
         </div>
         <ChartView sections={sections} showChords={chords} fontSize={tv ? 'clamp(16px, 2.3vw, 44px)' : size} activeSec={activeSec} />
-        {nextSong && <div className="mus-next">Sigue: <b>{nextSong.title}</b>{nextSong.original_key && ` · ${transposeChord(nextSong.original_key, shifts[nextSong.id] || 0)}`}</div>}
+        {nextSong && !extra && <div className="mus-next">Sigue: <b>{nextSong.title}</b>{nextSong.original_key && ` · ${transposeChord(nextSong.original_key, shifts[nextSong.id] || 0)}`}</div>}
       </>}
     </main>
+  </div>;
+}
+
+const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Buscar cualquier canción del cancionero (de los grupos del músico) sin cortar la proyección. */
+function SongFinder({ onPick, onClose }){
+  const [all, setAll] = useState(null);
+  const [q, setQ] = useState('');
+  useEffect(() => { api('/songs').then(d => setAll(d.items || [])).catch(() => setAll([])); }, []);
+  const items = useMemo(() => (all || []).filter(s => !q || norm(`${s.title} ${s.author} ${s.group_name}`).includes(norm(q))).slice(0, 40), [all, q]);
+  return <div className="mus-finder">
+    <div className="mus-finder-bar"><Search size={15} /><input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar canción, autor o grupo…" />
+      <button className="icon-btn dark" onClick={onClose} title="Cerrar"><X size={15} /></button></div>
+    <div className="mus-finder-list">{!all ? <Loader2 className="spin" size={16} /> : items.length ? items.map(s => <button key={s.id} onClick={() => onPick(s.id)}>
+      <b>{s.title}</b><small>{[s.author, s.original_key && `Tono ${s.original_key}`, s.group_name].filter(Boolean).join(' · ')}</small></button>)
+      : <small className="muted">No se encontraron canciones.</small>}</div>
+    <small className="muted">Al abrir una canción quedás en pausa; «En línea» te devuelve a la proyección.</small>
   </div>;
 }

@@ -11,7 +11,7 @@ export function useCast(){
 }
 
 /** Salida para músicos: letra CON acordes en tablets/teléfonos o en un segundo Chromecast. */
-function MusiciansOutput({ liveGroup }){
+function MusiciansOutput({ liveGroup, groups = [], onGroup, listeners }){
   const [c, setC] = useState({ supported: false, status: 'idle', error: '' });
   const [copied, setCopied] = useState(false);
   useEffect(() => musicCast.onState(setC), []);
@@ -20,6 +20,9 @@ function MusiciansOutput({ liveGroup }){
   return <section className="out-sec">
     <h4><Guitar size={15} /> Músicos · letra con acordes</h4>
     <p className="muted small">El proyector público muestra la letra <b>sin</b> acordes. Los músicos ven la misma canción <b>con acordes</b>, siguiendo sola la sección que se proyecta.</p>
+    {onGroup && groups.length > 1 ? <label className="pp-row"><span>Grupo de músicos</span><select value={liveGroup || ''} onChange={e => onGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
+      : groups.find(g => g.id === liveGroup) && <div className="out-status"><span className="dot ok" />Grupo de músicos: <b>{groups.find(g => g.id === liveGroup).name}</b></div>}
+    {listeners != null && <div className="out-status"><span className={`dot ${listeners ? 'ok' : ''}`} />{listeners ? `${listeners} ${listeners === 1 ? 'músico conectado' : 'músicos conectados'} siguiendo esta proyección` : 'Ningún músico conectado todavía'}</div>}
     <div className="out-status"><span className={`dot ${c.status === 'connected' ? 'ok' : c.status === 'connecting' ? 'wait' : ''}`} />{c.status === 'connected' ? 'Transmitiendo la vista de músicos a un segundo dispositivo' : 'En tablets y teléfonos: abrir este enlace e ingresar'}</div>
     <div className="out-link"><code>{url}</code><button className="icon-btn dark sm" onClick={copy} title="Copiar enlace"><Copy size={13} /></button><a className="icon-btn dark sm" href={url.replace(location.origin + location.pathname, '')} target="_blank" rel="noreferrer" title="Abrir"><ExternalLink size={13} /></a></div>
     {copied && <small className="muted">Enlace copiado</small>}
@@ -48,7 +51,7 @@ const castLine = c => c.status === 'connected' ? ['ok', 'Transmitiendo al dispos
   : c.available === false ? ['off', 'No se encontraron dispositivos en la red']
   : ['', 'Tocá “Transmitir” para ver los dispositivos'];
 
-export default function OutputPanel({ screenOpen, liveGroup, onClose }){
+export default function OutputPanel({ screenOpen, liveGroup, groups, onGroup, listeners, onClose }){
   const cast = useCast();
   const [screens, setScreens] = useState(null);
   const [scrErr, setScrErr] = useState('');
@@ -88,7 +91,7 @@ export default function OutputPanel({ screenOpen, liveGroup, onClose }){
       </> : <p className="muted small"><Info size={13} /> Para transmitir a Chromecast abrí SION Music en <b>Google Chrome</b> o <b>Microsoft Edge</b> (<code>{location.origin}</code>). Este navegador no tiene la función de transmitir.</p>}
     </section>
 
-    <MusiciansOutput liveGroup={liveGroup} />
+    <MusiciansOutput liveGroup={liveGroup} groups={groups} onGroup={onGroup} listeners={listeners} />
 
     <section className="out-sec">
       <h4><Monitor size={15} /> Proyector o TV por cable (HDMI)</h4>

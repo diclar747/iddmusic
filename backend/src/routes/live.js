@@ -9,9 +9,12 @@ import { myGroupsSql, requireMember } from '../lib/access.js';
 
 const r = Router();
 r.use(auth);
-const sessions = new Map(); // groupId -> { setlist, pos, by, updatedAt, clients:Set<res> }
-const MAX_AGE = 8 * 60 * 60 * 1000;
-const session = gid => { if (!sessions.has(gid)) sessions.set(gid, { setlist: null, pos: null, by: '', updatedAt: 0, clients: new Set() }); return sessions.get(gid); };
+const sessions = new Map(); // groupId -> { setlist, pos, by, updatedAt, owner, ownerAt, clients:Set<res> }
+// El presentador manda un latido cada 15 s: si pasan 2,5 min sin noticias, esa proyección se cerró
+// (pestaña cerrada, computadora apagada) y deja de figurar «en vivo».
+const LIVE_TTL = 150 * 1000;
+const session = gid => { if (!sessions.has(gid)) sessions.set(gid, { setlist: null, pos: null, by: '', updatedAt: 0, owner: '', ownerAt: 0, clients: new Set() }); return sessions.get(gid); };
+const isActive = (s, now = Date.now()) => !!s?.setlist && now - s.updatedAt < LIVE_TTL;
 const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 const broadcast = (s, event, data) => s.clients.forEach(res => send(res, event, data));
 
@@ -21,26 +24,37 @@ r.get('/', async (req, res) => {
   const now = Date.now();
   res.json({ items: mine.rows.map(g => {
     const s = sessions.get(g.id);
-    const active = !!s?.setlist && now - s.updatedAt < MAX_AGE;
+    const active = isActive(s, now);
     return { group_id: g.id, group_name: g.name, active, title: active ? s.setlist.title : null, by: active ? s.by : null, updated_at: active ? s.updatedAt : null, listeners: s?.clients.size || 0 };
   }) });
 });
 
-/** El presentador publica el repertorio (setlist) y/o la posición actual (pos). */
+/**
+ * El presentador publica el repertorio (setlist) y/o la posición actual (pos).
+ * Varias pantallas de Proyectar pueden estar abiertas en el mismo grupo (otra pestaña, un teléfono):
+ * manda la que proyecta de verdad. `from` identifica la pantalla y `take` indica que la persona
+ * hizo algo (cambió de diapositiva, de canción, de repertorio…). Mientras otra pantalla esté a cargo,
+ * lo que llega sin `take` (latidos, reenvíos, pantallas recién abiertas) no pisa a los músicos.
+ */
 r.put('/:gid', async (req, res) => {
   const gid = req.params.gid;
   if (!isUuid(gid)) throw bad('Grupo inválido');
   await requireMember(req.user, gid);
   const s = session(gid);
-  const { setlist, pos } = req.body || {};
+  const { setlist, pos, take } = req.body || {};
+  const from = typeof req.body?.from === 'string' ? req.body.from.slice(0, 40) : '';
+  const now = Date.now();
+  const other = from && s.owner && s.owner !== from && now - s.ownerAt < LIVE_TTL;
+  if (other && !take) return res.json({ ok: true, owner: false, by: s.by, listeners: s.clients.size });
   if (setlist !== undefined) {
     if (setlist && (!Array.isArray(setlist.songs) || setlist.songs.length > 60)) throw bad('Repertorio inválido');
     s.setlist = setlist; broadcast(s, 'setlist', setlist);
   }
-  if (pos !== undefined) { s.pos = pos; broadcast(s, 'pos', pos); }
-  s.by = req.user.fullName || req.user.email || ''; s.updatedAt = Date.now();
+  s.by = req.user.fullName || req.user.email || ''; s.updatedAt = now;
+  if (from) { s.owner = from; s.ownerAt = now; }
+  if (pos !== undefined) { s.pos = { ...pos, by: s.by }; broadcast(s, 'pos', s.pos); }
   // needSetlist: el servidor no tiene el repertorio (se reinició); el presentador lo vuelve a mandar.
-  res.json({ ok: true, listeners: s.clients.size, needSetlist: !s.setlist });
+  res.json({ ok: true, owner: true, listeners: s.clients.size, needSetlist: !s.setlist });
 });
 
 /** Termina la sesión en vivo del grupo. */
