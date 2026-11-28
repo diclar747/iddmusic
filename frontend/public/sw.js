@@ -4,7 +4,7 @@
 // - Íconos e imágenes públicas: caché y se actualizan en segundo plano.
 // - /api/: nunca se guarda (datos siempre frescos y privados).
 // - Notificaciones push: versículo del día (al tocarla abre la app en esa pantalla).
-const VERSION = 'sion-v9';
+const VERSION = 'sion-v10';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/sion-logo.png', '/icons/sion-mark.png'];
 
 self.addEventListener('install', e => {
@@ -19,7 +19,8 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(res => { if (url.pathname === '/' && res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put('/', copy)); } return res; })
+    // La pantalla del TV (?cast=1) tiene otras cabeceras: no se guarda como la página principal.
+    e.respondWith(fetch(req).then(res => { if (url.pathname === '/' && !url.searchParams.has('cast') && res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put('/', copy)); } return res; })
       .catch(() => caches.match('/')));
     return;
   }

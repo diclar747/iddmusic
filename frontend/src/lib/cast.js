@@ -28,20 +28,36 @@ function createCaster(route, idKey, { isDefault = false } = {}){
       for (let i = 0; i < n; i++) conn.send(JSON.stringify({ type: 'chunk', id, i, n, data: text.slice(i * MAX_MSG, (i + 1) * MAX_MSG) }));
     } catch { /* la conexión se cerró en el medio */ }
   }
+  let wait = null;
   function attach(c){
     if (conn && conn !== c && conn.state === 'connected') { try { conn.close(); } catch { /* */ } }
     conn = c;
+    clearTimeout(wait);
     try { localStorage.setItem(idKey, c.id); } catch { /* */ }
+    const since = Date.now();
+    const secs = () => Math.round((Date.now() - since) / 1000);
     const sync = () => {
       if (conn !== c) return;
       state.status = c.state === 'connected' ? 'connected' : c.state === 'connecting' ? 'connecting' : 'idle';
-      if (c.state === 'connected') { state.error = ''; rawSend({ type: 'auth', token: session.token }); if (init) rawSend(init); if (lastState) rawSend(lastState); }
+      if (c.state === 'connected') { clearTimeout(wait); state.error = ''; rawSend({ type: 'auth', token: session.token }); if (init) rawSend(init); if (lastState) rawSend(lastState); }
       if (c.state === 'terminated') { localStorage.removeItem(idKey); conn = null; }
       if (c.state === 'closed') conn = null;
       emit();
     };
-    c.onconnect = sync; c.onterminate = sync;
-    c.onclose = e => { if (e?.reason === 'error') report('cast', `Se cortó la transmisión (${route}): ${e.message || 'error'}`); sync(); };
+    c.onconnect = sync;
+    // Todo corte que no pidió el usuario queda en los registros del sitio, con el motivo y cuánto duró.
+    c.onterminate = () => { if (conn === c) report('cast', `Transmisión terminada por el dispositivo (${route}) a los ${secs()} s`); sync(); };
+    c.onclose = e => { if (conn === c) report('cast', `Se cortó la transmisión (${route}): ${e?.reason || '?'} ${e?.message || ''} a los ${secs()} s`); sync(); };
+    // Si la pantalla del TV nunca responde, no queda "Conectando…" para siempre.
+    if (c.state === 'connecting') wait = setTimeout(() => {
+      if (conn !== c || c.state !== 'connecting') return;
+      report('cast', `La pantalla del TV no respondió en 15 s (${route})`);
+      try { c.terminate(); } catch { /* */ }
+      conn = null; localStorage.removeItem(idKey);
+      state.status = 'idle';
+      state.error = 'El dispositivo no mostró la pantalla de SION. Tocá «Buscar de nuevo» y transmití otra vez; si sigue igual, reiniciá el Chromecast.';
+      emit();
+    }, 15000);
     sync();
   }
   async function watchAvailability(){

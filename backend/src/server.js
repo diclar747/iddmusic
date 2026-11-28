@@ -97,6 +97,10 @@ app.use(helmet({
     'frame-ancestors': ["'self'"]
   } }
 }));
+// Pantalla del TV (Chromecast, ?cast=1): Chrome la dibuja en una pestaña oculta con restricciones (sandbox)
+// y bloquea toda página cuyo Cross-Origin-Opener-Policy no sea unsafe-none (ERR_BLOCKED_BY_RESPONSE):
+// la transmisión arrancaba y se cortaba. El resto del sitio conserva same-origin.
+app.use((req, res, next) => { if (req.query.cast === '1') res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none'); next(); });
 app.use(cors({ origin: (process.env.APP_ORIGIN || 'http://localhost:5173').split(',') }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, message: { error: 'Demasiados intentos. Esperá unos minutos.' } }));
