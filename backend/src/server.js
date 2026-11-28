@@ -82,14 +82,15 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'same-site' },
   contentSecurityPolicy: { directives: {
     'default-src': ["'self'"],
-    'script-src': ["'self'"],
+    // Cloudflare (el proxy del hosting) agrega su script de estadísticas de visitas: se permite para que no aparezca el error.
+    'script-src': ["'self'", 'https://static.cloudflareinsights.com'],
     'style-src': ["'self'", "'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'frame-src': ["'self'", 'blob:'],
     'object-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-    'connect-src': ["'self'"],
+    'connect-src': ["'self'", 'https://cloudflareinsights.com'],
     'font-src': ["'self'", 'data:'],
     'base-uri': ["'self'"],
     'form-action': ["'self'"],

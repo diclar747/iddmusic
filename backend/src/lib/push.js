@@ -105,14 +105,14 @@ async function sendOne(sub, payload){
  *  Los visitantes (suscritos desde la página pública, sin cuenta) tienen user_id vacío. */
 export async function audienceSubs(aud = { type: 'all' }){
   const where = ["(u.id IS NULL OR u.status = 'active')"], params = [];
-  if (aud.type === 'subscription') { params.push(aud.id); where.push(`s.id = ${params.length}`); }
+  if (aud.type === 'subscription') { params.push(aud.id); where.push(`s.id = $${params.length}`); }
   else {
     where.push('s.failures < 20');
-    if (aud.type === 'user') { params.push(aud.id); where.push(`s.user_id = ${params.length}`); }
+    if (aud.type === 'user') { params.push(aud.id); where.push(`s.user_id = $${params.length}`); }
     else if (aud.type === 'visitors') where.push('s.user_id IS NULL');
     else {
       where.push("(c.id IS NULL OR c.status = 'active')");
-      if (aud.type === 'church') { params.push(aud.id); where.push(`u.church_id = ${params.length}`); }
+      if (aud.type === 'church') { params.push(aud.id); where.push(`u.church_id = $${params.length}`); }
     }
   }
   return (await db.query(`SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
