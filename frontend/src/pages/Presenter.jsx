@@ -188,11 +188,41 @@ export default function Presenter({ kind, id, query }){
   const pickMusGroup = g => { setMusGroup(g); try { localStorage.setItem('idd_live_group', g); } catch { /* */ } };
   // En proyección libre, si no se eligió grupo, va al grupo donde hay músicos conectados (no al primero de la lista).
   const [musHint, setMusHint] = useState(null);
+  const [hintDone, setHintDone] = useState(false);
   useEffect(() => {
     if (kind !== 'free') return;
-    groupLiveList().then(d => { const best = (d.items || []).filter(x => x.listeners > 0).sort((a, b) => b.listeners - a.listeners)[0]; if (best) setMusHint(best.group_id); }).catch(() => {});
+    groupLiveList().then(d => { const best = (d.items || []).filter(x => x.listeners > 0).sort((a, b) => b.listeners - a.listeners)[0]; if (best) setMusHint(best.group_id); }).catch(() => {}).finally(() => setHintDone(true));
   }, [kind]);
   const liveGroup = (kind === 'free' && musGroup && groups.some(g => g.id === musGroup) ? musGroup : null) || (kind === 'free' && musHint) || groupId || groups[0]?.id || null;
+  // Proyección libre: al elegir el grupo se carga su repertorio (el culto de hoy o el próximo con canciones; si no
+  // hay, el último) con el tono del culto, listo para proyectar. Arranca en la pantalla de espera.
+  const loadedGroup = useRef(null);
+  async function loadRepertoire(gid, { quiet } = {}){
+    const g = groups.find(x => x.id === gid);
+    loadedGroup.current = gid;
+    try {
+      const d = new Date(), today = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      let ev = (await api(`/events?group_id=${gid}&from=${today}`)).items.find(e => e.song_count > 0);
+      if (!ev) ev = (await api(`/events?group_id=${gid}&to=${today}`)).items.filter(e => e.song_count > 0).pop();
+      if (!ev) { if (!quiet) toast(`${g?.name || 'Este grupo'} no tiene un repertorio cargado en la agenda. Sumá canciones con «Agregar canción».`); return; }
+      const full = await api(`/events/${ev.id}`);
+      const list = await Promise.all(full.items.map(it => api(`/songs/${it.song_id}`)));
+      if (loadedGroup.current !== gid) return; // eligió otro grupo mientras cargaba
+      setSongs(list.map((s, i) => ({ ...s, performance_key: full.items[i]?.performance_key || '' })));
+      setTitle(`${full.title} · ${g?.name || full.group_name || ''}`); setGroupId(gid);
+      setIndex(0); setOverride(null); setHold(true);
+      toast(`Repertorio de ${g?.name || full.group_name}: ${full.title} (${list.length} ${list.length === 1 ? 'canción' : 'canciones'}). Tocá Siguiente para empezar.`);
+    } catch (e) { if (!quiet) toast(e.message, 'error'); }
+  }
+  const chooseGroup = async gid => {
+    if (songs?.length && !(await ask(`¿Cargar el repertorio de ${groups.find(x => x.id === gid)?.name || 'ese grupo'}? Reemplaza la lista de canciones de esta proyección.`, { ok: 'Cargar repertorio' }))) { pickMusGroup(gid); return; }
+    pickMusGroup(gid); loadRepertoire(gid);
+  };
+  // Al abrir la proyección libre vacía, ya trae el repertorio del grupo de los músicos.
+  useEffect(() => {
+    if (kind !== 'free' || !hintDone || !groups.length || !liveGroup || loadedGroup.current || songs?.length) return;
+    loadRepertoire(liveGroup, { quiet: true });
+  }, [kind, hintDone, groups.length, liveGroup]);
   const [liveInfo, setLiveInfo] = useState(null);   // { owner, by, listeners } según la última respuesta del servidor
   const liveReply = r => { if (r) setLiveInfo({ owner: r.owner !== false, by: r.by || '', listeners: r.listeners ?? 0 }); return r; };
   const firstPub = useRef({ pos: true, setlist: true });
@@ -203,9 +233,13 @@ export default function Presenter({ kind, id, query }){
     return { id: s.id, title: s.title, author: s.author && !/demo|ejemplo/i.test(s.author) ? s.author : '', original_key: steps ? transposeChord(s.original_key, steps, flat) : s.original_key,
       service_key: !!steps, tempo_bpm: s.tempo_bpm, time_signature: s.time_signature, lyrics_sections: steps ? transposeSections(s.lyrics_sections, steps, flat) : s.lyrics_sections };
   }) }, [songs, title]);
+  // Sin lo que cada músico ya tiene de su iglesia (logo, colores): el mensaje queda chico.
+  const screenSettings = useMemo(() => { const { churchLogo: _l, markMask: _m, standbyApplied: _a, songThemes: _t, ...rest } = settings; return rest; }, [settings]);
   const posBody = {
     what: live.what, song: cur?.song ?? 0, songId: cur ? songs?.[cur.song]?.id ?? null : null, sec: cur?.sec ?? -1, part: cur?.part ?? 0, parts: cur?.parts ?? 0, label: cur?.label || '', slideKind: cur?.kind,
-    text: ov && ov.kind === 'text' ? { title: ov.title || '', lines: ov.lines, reference: ov.reference || '' } : null, name: ov?.name || ''
+    text: ov && ov.kind === 'text' ? { title: ov.title || '', lines: ov.lines, reference: ov.reference || '' } : null, name: ov?.name || '',
+    // Los músicos ven lo mismo que el proyector cuando no se canta (pantalla de espera, cuenta regresiva, imagen, versículo).
+    screen: live.what !== 'cancion' ? { slide: live.slide, theme: live.theme, settings: screenSettings } : null
   };
   const posKey = JSON.stringify(posBody);
   const publishedRef = useRef({});
@@ -320,7 +354,7 @@ export default function Presenter({ kind, id, query }){
       <aside className="setlist">
         <div className="set-head">
           <div className="set-title"><ListMusic size={16} /><b>Repertorio</b><small>{songs.length} {songs.length === 1 ? 'canción' : 'canciones'}</small></div>
-          <SongPicker onPick={addSong} onFiles={openFiles} accept={SONG_TEXT_ACCEPT} inSet={songs.map(x => x.id)} />
+          <SongPicker onPick={addSong} onFiles={openFiles} accept={SONG_TEXT_ACCEPT} inSet={songs.map(x => x.id)} preferGroup={liveGroup} />
           {songs.length > 0 && <div className="set-songs">{songs.map((song, si) => { const start = slides.findIndex(x => x.song === si); const isCur = cur?.song === si; return <div key={song.id + si} className={`set-song ${isCur ? 'on' : ''}`}>
             <button className="ss-main" onClick={() => { if (start >= 0) { setIndex(start); setHold(false); setOverride(null); } }} title="Ir a esta canción">
               <span className="ss-n">{si + 1}</span><span className="ss-t">{song.title}{song.local && <em> · temporal</em>}</span>{isCur && <Radio size={13} className="ss-live" />}
@@ -333,7 +367,8 @@ export default function Presenter({ kind, id, query }){
           </div>; })}</div>}
         </div>
         <div className="set-slides" ref={listRef}>
-          {!songs.length && <p className="sl-empty">Sin canciones todavía. Tocá <b>Agregar canción</b>, o usá <b>Biblia</b>, <b>Texto libre</b> o <b>Imágenes</b>.</p>}
+          {!songs.length && <p className="sl-empty">Sin canciones todavía. Tocá <b>Agregar canción</b>, o usá <b>Biblia</b>, <b>Texto libre</b> o <b>Imágenes</b>.
+            {kind === 'free' && liveGroup && <><br /><button className="btn sm gold" style={{ marginTop: 10 }} onClick={() => loadRepertoire(liveGroup)}><ListMusic size={14} /> Cargar el repertorio de {groups.find(g => g.id === liveGroup)?.name || 'el grupo'}</button></>}</p>}
           {songStarts.map(([sl0, start]) => <div key={start} className="sl-song">
             <div className="sl-song-title"><span>{sl0.songTitle}</span>{songs[sl0.song]?.local && <span className="sl-local"><button className="link-btn" onClick={() => keepSong(sl0.song).catch(e => toast(e.message, 'error'))}>guardar en el grupo</button></span>}</div>
             {slides.map((sl, i) => sl.song === sl0.song && <button key={i} className={`sl ${i === index ? 'on' : ''} ${i === index && live.what !== 'cancion' ? 'dim' : ''} k-${sl.kind}`} onClick={() => { setIndex(i); setHold(false); setOverride(null); }}>
@@ -346,7 +381,7 @@ export default function Presenter({ kind, id, query }){
       <main className="present-main">
         <div className={`live-tag ${live.what}`}><Radio size={13} /> En el proyector: <b>{liveLabel}</b>{cast.status === 'connected' && <span className="muted"> · transmitiendo a TV</span>}
           <span className="muted live-mus" title="Tablets y teléfonos de los músicos que siguen esta proyección"> · Músicos:{' '}
-            {kind === 'free' && groups.length > 1 ? <select className="live-group" value={liveGroup || ''} onChange={e => pickMusGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+            {kind === 'free' && groups.length > 1 ? <select className="live-group" value={liveGroup || ''} onChange={e => chooseGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
               : <b className="plain">{groups.find(g => g.id === liveGroup)?.name || 'grupo'}</b>}
             {liveInfo?.owner && <> · <b>{liveInfo.listeners}</b> {liveInfo.listeners === 1 ? 'conectado' : 'conectados'}</>}</span></div>
         {liveInfo && !liveInfo.owner && <div className="live-warn">Otra pantalla de Proyectar{liveInfo.by ? ` (${liveInfo.by})` : ''} está mandando la letra a los músicos de este grupo.
@@ -380,7 +415,7 @@ export default function Presenter({ kind, id, query }){
         onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
       {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
-      {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} groups={groups} onGroup={kind === 'free' ? pickMusGroup : null} listeners={liveInfo?.owner ? liveInfo.listeners : null} onClose={() => setPanel(null)} />}
+      {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} groups={groups} onGroup={kind === 'free' ? chooseGroup : null} listeners={liveInfo?.owner ? liveInfo.listeners : null} onClose={() => setPanel(null)} />}
     </div>
   </div>;
 }

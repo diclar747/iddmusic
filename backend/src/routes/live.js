@@ -64,7 +64,11 @@ r.put('/:gid', async (req, res) => {
   }
   s.by = req.user.fullName || req.user.email || ''; s.updatedAt = now;
   if (from) { s.owner = from; s.ownerAt = now; }
-  if (pos !== undefined) { s.pos = { ...pos, by: s.by }; broadcast(s, 'pos', s.pos); }
+  if (pos !== undefined) {
+    // pos.screen = lo que muestra el proyector cuando no se canta (espera, cuenta regresiva, imagen…); si es enorme no viaja.
+    const p = pos && typeof pos === 'object' && pos.screen && JSON.stringify(pos.screen).length > 60000 ? { ...pos, screen: null } : pos;
+    s.pos = p && typeof p === 'object' ? { ...p, by: s.by } : p; broadcast(s, 'pos', s.pos);
+  }
   const who = `${s.by} (${screen(from)})`;
   if (from && prevOwner && prevOwner !== from) log(gid, `ahora manda ${who}`);
   if (setlist !== undefined) log(gid, `repertorio de ${who}: ${setlist?.songs?.length || 0} canciones${setlist?.title ? ` · ${setlist.title}` : ''}${setlist?.songs?.length ? ` (${setlist.songs.map(x => x.title).join(', ').slice(0, 200)})` : ''} · ${s.clients.size} músicos conectados`);

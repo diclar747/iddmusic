@@ -378,6 +378,11 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .mus-banner{margin:10px 12px 0;padding:10px 14px;border-radius:10px;background:var(--navy-2);display:grid;gap:3px;font-size:15px}
 .mus-banner b{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--gold-2)}.mus-banner em{color:#9fb3cc}
 .mus-banner.espera,.mus-banner.pausa{background:#ffffff0d}
+.mus-banner-t{display:grid;gap:3px;min-width:0}.mus-banner-t strong{color:#fff}
+.mus-banner.with-screen{grid-template-columns:minmax(150px,300px) 1fr;align-items:center;gap:14px}
+.mus-screen{margin:0;opacity:1;box-shadow:0 2px 12px #0006}
+@media (max-width:560px){.mus-banner.with-screen{grid-template-columns:1fr}.mus-screen{max-width:340px}}
+.mus.tv .mus-banner.with-screen{grid-template-columns:minmax(200px,34vw) 1fr;font-size:1.4vw}
 .mus-back{margin:10px 12px 0;align-self:flex-start;display:flex;align-items:center;gap:6px;background:#3ecf8e22;color:#3ecf8e;border:1px solid #3ecf8e66;border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
 .mus-body{flex:1;padding:16px 18px 40vh;max-width:1100px;width:100%;margin:0 auto;box-sizing:border-box}
 .mus-head h1{margin:0;font-size:1.7em;color:#fff}.mus-meta{display:flex;flex-wrap:wrap;gap:6px 14px;color:#8fa0b6;font-size:13px;margin:4px 0 18px}.mus-meta b{color:#ffb27a}

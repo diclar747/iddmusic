@@ -5,6 +5,9 @@ import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord } from '../lib/chart.js';
 import { subscribeLive, groupLiveList } from '../lib/live.js';
 import { isCastReceiver, listenAsReceiver } from '../lib/cast.js';
+import Stage from '../components/Stage.jsx';
+import { useChurch } from '../components/TopBar.jsx';
+import { churchStage } from '../lib/standby.js';
 
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } };
@@ -43,6 +46,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [ready, setReady] = useState(!receiver);   // en el TV espera el token que manda el presentador
   const bodyRef = useRef(null);
   const manual = useRef(!!initialGroup);           // eligió el grupo a mano: no se cambia solo
+  const church = useChurch();
 
   useEffect(() => save('idd_mus_size', size), [size]);
   useEffect(() => save('idd_mus_chords', chords), [chords]);
@@ -171,10 +175,15 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     {finder && !tv && <SongFinder onPick={openExtra} onClose={() => setFinder(false)} />}
     {paused && !tv && <div className="mus-paused"><Pause size={15} /><span>En pausa · la proyección va por <b>{liveTitle || '—'}</b>{liveLabel ? ` (${liveLabel})` : ''}{extra ? <> · estás viendo <b>{extra.title}</b> del cancionero</> : null}</span>
       <button className="btn sm" onClick={online}><Play size={14} /> Volver en línea</button></div>}
-    {!paused && pos && pos.what !== 'cancion' && <div className={`mus-banner ${pos.what}`}>
-      <b>{WHAT[pos.what] || 'En pantalla'}</b>
-      {pos.text && <span>{pos.text.lines?.join(' ')}{pos.text.reference && <em> — {pos.text.reference}</em>}</span>}
-      {pos.name && <span>{pos.name}</span>}
+    {!paused && pos && pos.what !== 'cancion' && <div className={`mus-banner ${pos.what} ${pos.screen ? 'with-screen' : ''}`}>
+      {/* Lo mismo que se ve en el proyector: así el músico sabe que en este momento no se canta. */}
+      {pos.screen?.slide && <div className="mus-screen mini-stage"><Stage slide={pos.screen.slide} theme={pos.screen.theme} settings={{ ...pos.screen.settings, ...churchStage(church) }} animate={false} /></div>}
+      <div className="mus-banner-t">
+        <b>{WHAT[pos.what] || 'En pantalla'}</b>
+        {(pos.what === 'espera' || pos.what === 'pausa') && <span>No se está cantando en este momento.{liveTitle ? <> Canción siguiente: <strong>{liveTitle}</strong></> : null}</span>}
+        {pos.text && <span>{pos.text.lines?.join(' ')}{pos.text.reference && <em> — {pos.text.reference}</em>}</span>}
+        {pos.name && <span>{pos.name}</span>}
+      </div>
     </div>}
 
     <main className="mus-body" ref={bodyRef} onClick={onTap}>
