@@ -430,3 +430,11 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .mus-finder-list small{color:#8fa0b6;font-size:12px}
 .live-mus b{color:#3ecf8e}
 .live-warn{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#f2c14e1a;border:1px solid #f2c14e55;color:#f6e3b0;font-size:13.5px;max-width:min(100%,900px)}
+
+/* Músicos en pantalla completa: barra y fila de canciones escondidas; doble toque las muestra un momento */
+.mus-top{display:contents}
+.mus.immersive .mus-top{display:block;position:fixed;top:0;left:0;right:0;z-index:30;transform:translateY(-105%);transition:transform .25s ease;box-shadow:0 10px 30px #0008}
+.mus.immersive.bars .mus-top{transform:none}
+.mus.immersive .mus-top .mus-bar,.mus.immersive .mus-top .mus-setlist{position:static}
+.mus.immersive .mus-body{padding-top:14px}
+.mus-hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:31;background:#000c;color:#fff;padding:9px 16px;border-radius:99px;font-size:14px;pointer-events:none;animation:slidein .3s ease;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}

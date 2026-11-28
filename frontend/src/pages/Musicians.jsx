@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Guitar, Minus, Plus, Maximize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, Search, X } from 'lucide-react';
+import { ArrowLeft, Guitar, Minus, Plus, Maximize, Minimize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, Search, X } from 'lucide-react';
 import { api } from '../api.js';
 import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord } from '../lib/chart.js';
@@ -29,6 +29,13 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [view, setView] = useState(null);           // índice del repertorio elegido en pausa (null = la canción en vivo)
   const [extra, setExtra] = useState(null);         // canción del cancionero abierta en pausa
   const [finder, setFinder] = useState(false);
+  // Pantalla completa: se esconden la barra y la fila de canciones para ver toda la letra; con doble toque
+  // (o doble clic) aparecen un momento. En iPhone (sin pantalla completa real) igual se esconden.
+  const [immersive, setImmersive] = useState(false);
+  const [bars, setBars] = useState(false);
+  const [barsTick, setBarsTick] = useState(0);
+  const [hint, setHint] = useState(false);
+  const lastTap = useRef(0);
   const [size, setSize] = useState(() => pref('idd_mus_size', tv ? 30 : 20));
   const [chords, setChords] = useState(() => pref('idd_mus_chords', true));
   const [shifts, setShifts] = useState(() => pref('idd_mus_shift2', {}));
@@ -42,6 +49,10 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   useEffect(() => save('idd_mus_shift2', shifts), [shifts]);
   useEffect(() => { if (groupId && !receiver) save('idd_mus_group', groupId); }, [groupId]);
   useEffect(() => { document.title = 'SION Music · Músicos'; }, []);
+  useEffect(() => { const f = () => { if (!document.fullscreenElement) { setImmersive(false); setBars(false); } }; document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); }, []);
+  // Los controles que aparecen con doble toque se vuelven a esconder solos.
+  useEffect(() => { if (!immersive || !bars) return; const t = setTimeout(() => setBars(false), 6000); return () => clearTimeout(t); }, [immersive, bars, barsTick]);
+  useEffect(() => { if (!hint) return; const t = setTimeout(() => setHint(false), 3500); return () => clearTimeout(t); }, [hint]);
 
   // Modo TV (Chromecast): el presentador manda el token y el grupo a seguir.
   useEffect(() => {
@@ -109,6 +120,17 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const setShift = d => song && setShifts(s => ({ ...s, [song.id]: ((s[song.id] || 0) + d + 12) % 12 }));
   // Tocar otra canción del repertorio pone en pausa; tocar la que está en vivo vuelve en línea.
   const pick = i => { setExtra(null); if (i === liveSong && !paused) return; setView(i); setPaused(i !== liveSong); if (i === liveSong) setView(null); };
+  const toggleFull = () => {
+    if (immersive) { setImmersive(false); setBars(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return; }
+    setImmersive(true); setBars(false); setHint(true);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  // Doble toque/clic en la letra muestra u oculta los controles (solo en pantalla completa).
+  const onTap = () => {
+    if (!immersive) return;
+    const now = Date.now();
+    if (now - lastTap.current < 350) { lastTap.current = 0; setBars(b => !b); setBarsTick(t => t + 1); } else lastTap.current = now;
+  };
   const pause = () => { setPaused(true); setView(liveSong); };
   const online = () => { setPaused(false); setView(null); setExtra(null); setFinder(false); };
   const openExtra = async id => { try { const s = await api(`/songs/${id}`); setExtra(s); setPaused(true); setFinder(false); bodyRef.current?.scrollTo({ top: 0 }); } catch { /* */ } };
@@ -118,8 +140,9 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
 
   if (receiver && !ready) return <div className="mus tv"><div className="mus-wait"><Guitar size={40} /><b>Vista de músicos</b><span>Conectando con la proyección…</span></div></div>;
 
-  return <div className={`mus ${tv ? 'tv' : ''}`}>
-    {!tv && <header className="mus-bar">
+  return <div className={`mus ${tv ? 'tv' : ''} ${immersive ? 'immersive' : ''} ${immersive && bars ? 'bars' : ''}`}>
+    {!tv && <div className="mus-top" onPointerDown={() => immersive && setBarsTick(t => t + 1)}>
+    <header className="mus-bar">
       <a className="icon-btn dark" href="#/" title="Salir"><ArrowLeft size={18} /></a>
       <div className="mus-title"><b><Guitar size={16} /> Músicos</b>
         {sessions?.length > 1 ? <select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); }}>{sessions.map(s => <option key={s.group_id} value={s.group_id}>{s.active ? '● ' : ''}{s.group_name}</option>)}</select> : <small>{groupName}</small>}
@@ -136,12 +159,14 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
         <button className="icon-btn dark" onClick={() => setSize(s => Math.min(48, s + 2))} title="Letra más grande"><Type size={19} /></button>
         <button className={`icon-btn dark ${chords ? 'on' : ''}`} onClick={() => setChords(c => !c)} title={chords ? 'Ocultar acordes' : 'Mostrar acordes'}>{chords ? <Eye size={16} /> : <EyeOff size={16} />}</button>
         {'wakeLock' in navigator && <button className={`icon-btn dark ${awake ? 'on' : ''}`} onClick={() => setAwake(a => !a)} title="Mantener la pantalla encendida"><Sun size={16} /></button>}
-        <button className="icon-btn dark" onClick={() => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {})} title="Pantalla completa"><Maximize size={16} /></button>
+        <button className={`icon-btn dark ${immersive ? 'on' : ''}`} onClick={toggleFull} title={immersive ? 'Salir de pantalla completa' : 'Pantalla completa (doble toque en la letra muestra los controles)'}>{immersive ? <Minimize size={16} /> : <Maximize size={16} />}</button>
       </div>
-    </header>}
+    </header>
 
     {setlist?.songs?.length > 0 && !tv && <nav className="mus-setlist">{setlist.songs.map((s, i) => <button key={s.id} className={`${i === shown && !extra ? 'on' : ''} ${i === liveSong ? 'live' : ''}`} onClick={() => pick(i)}>
       <span>{i + 1}</span>{s.title}{i === liveSong && <Radio size={11} />}</button>)}</nav>}
+    </div>}
+    {hint && immersive && <div className="mus-hint">Doble toque en la pantalla para ver los controles</div>}
 
     {finder && !tv && <SongFinder onPick={openExtra} onClose={() => setFinder(false)} />}
     {paused && !tv && <div className="mus-paused"><Pause size={15} /><span>En pausa · la proyección va por <b>{liveTitle || '—'}</b>{liveLabel ? ` (${liveLabel})` : ''}{extra ? <> · estás viendo <b>{extra.title}</b> del cancionero</> : null}</span>
@@ -152,7 +177,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
       {pos.name && <span>{pos.name}</span>}
     </div>}
 
-    <main className="mus-body" ref={bodyRef}>
+    <main className="mus-body" ref={bodyRef} onClick={onTap}>
       {!groupId && sessions && <div className="mus-wait"><Guitar size={36} /><b>No pertenecés a ningún grupo todavía</b></div>}
       {groupId && !setlist && !extra && <div className="mus-wait"><Guitar size={36} /><b>Esperando la proyección{groupName ? ` de ${groupName}` : ''}</b><span>Cuando alguien proyecte desde IDD Music, acá aparece la canción con acordes y se va siguiendo sola.</span>
         {otherLive && <button className="btn gold sm" onClick={() => { manual.current = false; setGroupId(otherLive.group_id); }}><Radio size={14} /> Ahora proyecta {otherLive.group_name}: seguir</button>}</div>}
