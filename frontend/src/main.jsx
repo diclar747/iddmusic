@@ -11,6 +11,7 @@ import '@fontsource/montserrat/600.css';
 import '@fontsource/montserrat/700.css';
 import '@fontsource/montserrat/800.css';
 import './design.css';
+import './standby.css';
 import { session, api } from './api.js';
 import { useRoute, href } from './router.js';
 import { ToastProvider } from './ui.jsx';

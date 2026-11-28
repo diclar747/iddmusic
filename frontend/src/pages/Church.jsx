@@ -5,9 +5,69 @@ import { Field, Busy, useToast, Spinner } from '../ui.jsx';
 import { useChurch, setChurch, churchLogo, churchFill, churchCover } from '../components/TopBar.jsx';
 import { BrandMark } from '../components/Brand.jsx';
 import { waLink, fmtPhone } from '../lib/whatsapp.js';
-import { prepareImage, themeById } from '../lib/themes.js';
+import { prepareImage, themeById, DEFAULT_SETTINGS } from '../lib/themes.js';
 import { PALETTES, COVERS, SION_MARK } from '../lib/brand.js';
 import { ask } from '../lib/dialog.jsx';
+import Stage from '../components/Stage.jsx';
+import StandbyEditor, { standbyThemeOf } from '../components/StandbyEditor.jsx';
+import { PRESETS, applyDesign, designOf, standbySlide, churchStage, withChurchTexts } from '../lib/standby.js';
+
+/** Pantalla de espera de la iglesia: diseños guardados (los usa Proyectar) y el predeterminado. */
+function StandbySection({ church }){
+  const toast = useToast();
+  const designs = church.standby_designs || [];
+  const def = designs.find(d => d.id === church.standby_default);
+  const [draft, setDraft] = useState(() => ({ ...DEFAULT_SETTINGS, ...applyDesign(def || PRESETS[0]) }));
+  const [editing, setEditing] = useState(def?.id || '');
+  const [name, setName] = useState(def?.name || '');
+  const [busy, setBusy] = useState(false);
+  const view = withChurchTexts({ ...draft, ...churchStage(church) }, church);
+  const theme = standbyThemeOf(draft, null, [], church.images);
+  const isSaved = !!designs.find(d => d.id === editing);
+
+  async function put(body, msg){
+    setBusy(true);
+    try { setChurch(await api('/church', { method: 'PUT', body })); if (msg) toast(msg); return true; }
+    catch (e) { toast(e.message, 'error'); return false; } finally { setBusy(false); }
+  }
+  async function save(asNew){
+    const n = name.trim() || `Diseño ${designs.length + 1}`;
+    const id = asNew || !isSaved ? Math.random().toString(36).slice(2, 10) : editing;
+    const d = { id, name: n, ...designOf(draft) };
+    const list = asNew || !isSaved ? [...designs, d] : designs.map(x => x.id === id ? d : x);
+    // El primer diseño guardado queda como predeterminado.
+    if (await put({ standby_designs: list, ...(!church.standby_default ? { standby_default: id } : {}) }, asNew || !isSaved ? `Diseño «${n}» guardado` : `Diseño «${n}» actualizado`)) { setEditing(id); setName(n); }
+  }
+  function pick(d){ setDraft(x => ({ ...x, ...applyDesign(d) })); setEditing(d.id); setName(d.name); }
+  async function remove(d){
+    if (!(await ask(`¿Eliminar el diseño «${d.name}»?`, { danger: true, ok: 'Eliminar' }))) return;
+    const list = designs.filter(x => x.id !== d.id);
+    await put({ standby_designs: list, ...(church.standby_default === d.id ? { standby_default: list[0]?.id || '' } : {}) }, 'Diseño eliminado');
+    if (editing === d.id) setEditing('');
+  }
+
+  return <section className="panel">
+    <div className="panel-head"><h2><ImageIcon size={18} /> Pantalla de espera del proyector</h2><small className="muted">Se ve entre canciones, al pausar y al terminar la proyección</small></div>
+    <div className="sbx-cols">
+      <div>
+        <div className="sbx-preview"><Stage slide={standbySlide(view)} theme={theme} settings={view} /></div>
+        <div className="sbx-actions">
+          <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="Nombre del diseño (ej.: Culto dominical)" maxLength={60}
+            style={{ border: '1px solid var(--line)', borderRadius: 10, padding: '9px 11px', font: 'inherit', background: 'var(--card)', color: 'var(--ink)' }} />
+        </div>
+        <div className="sbx-actions">
+          <button className="btn primary" disabled={busy} onClick={() => save(false)}><Save size={15} /> {isSaved ? 'Guardar cambios' : 'Guardar diseño'}</button>
+          {isSaved && <button className="btn" disabled={busy} onClick={() => save(true)}>Guardar como nuevo</button>}
+          {isSaved && (church.standby_default === editing ? <span className="muted small"><Check size={14} /> Es el predeterminado</span>
+            : <button className="btn" disabled={busy} onClick={() => put({ standby_default: editing }, `«${name}» es ahora el diseño predeterminado`)}>Usar como predeterminado</button>)}
+        </div>
+        <p className="muted small">El diseño <b>predeterminado</b> se carga solo en «Proyectar» en todas las computadoras de la iglesia. Los demás quedan a mano en el panel de plantillas para cambiar en un clic.</p>
+      </div>
+      <StandbyEditor value={draft} onChange={p => setDraft(d => ({ ...d, ...p }))} church={church} hidePreview
+        designs={designs} defaultId={church.standby_default} onPickDesign={pick} onRemoveDesign={remove} />
+    </div>
+  </section>;
+}
 
 const EMPTY = { name: '', branch: '', slogan: '', address: '', city: '', maps_url: '', phone: '', email: '', pastor: '', pastor_phone: '', leader: '', leader_phone: '', schedule: '', website: '' };
 const MODES = [['light', 'Claro', Sun], ['dark', 'Oscuro', Moon], ['auto', 'Automático', MonitorSmartphone]];
@@ -101,6 +161,8 @@ export default function Church(){
       </div>
       <input ref={coverRef} type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={e => { upload('cover', e.target.files[0]); e.target.value = ''; }} />
     </section>}
+
+    {church.can_edit && !edit && church.id && <StandbySection church={church} />}
 
     {edit ? <form className="panel form" onSubmit={save}>
       <div className="panel-head"><h2>Editar datos de la iglesia</h2></div>

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic } from 'lucide-react';
 import SongPicker from '../components/SongPicker.jsx';
 import { api } from '../api.js';
 import { Spinner, ErrorBox, useToast } from '../ui.jsx';
 import Stage from '../components/Stage.jsx';
-import { useChurch, churchLogo } from '../components/TopBar.jsx';
+import { useChurch, churchLogo, setChurch } from '../components/TopBar.jsx';
 import { SION_MARK, APP_NAME } from '../lib/brand.js';
 import BiblePanel from '../components/BiblePanel.jsx';
 import OutputPanel, { useCast } from '../components/OutputPanel.jsx';
@@ -13,8 +13,10 @@ import { castSend, musicCast, isCastReceiver, listenAsReceiver } from '../lib/ca
 import { publishLive } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import { lyricSlides, parseChart, serializeChart } from '../lib/chart.js';
-import { THEMES, FONTS, DEFAULT_SETTINGS, STANDBY_MODES, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
-import { ask } from '../lib/dialog.jsx';
+import { THEMES, FONTS, DEFAULT_SETTINGS, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
+import { ask, askText } from '../lib/dialog.jsx';
+import StandbyEditor, { standbyThemeOf } from '../components/StandbyEditor.jsx';
+import { standbySlide, churchStage, withChurchTexts, applyDesign, designOf, churchImageId, countActive, timeTarget, COUNT_MINUTES } from '../lib/standby.js';
 
 const CHANNEL = 'idd-present';
 const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n']);
@@ -39,8 +41,6 @@ function buildSlides(songs, s){
   });
   return out;
 }
-const standbySlide = s => ({ kind: 'standby', mode: s.standbyMode, title: s.standbyTitle, sub: s.standbySub, logo: s.standbyLogo });
-const standbyThemeOf = (s, theme, uploaded) => s.standbyTheme === 'same' ? theme : themeById(s.standbyTheme, uploaded);
 
 export default function Presenter({ kind, id, query }){
   const toast = useToast();
@@ -52,7 +52,15 @@ export default function Presenter({ kind, id, query }){
   const [rawSettings, setSettings] = useState(savedSettings);
   // Valores de la iglesia: logo y nombre para la pantalla de espera (si no se escribieron otros).
   const church = useChurch();
-  const settings = useMemo(() => ({ ...rawSettings, churchLogo: churchLogo(church) || SION_MARK, standbyTitle: rawSettings.standbyTitle || church?.name || APP_NAME, standbySub: rawSettings.standbySub || church?.branch || '' }), [rawSettings, church]);
+  // Logo, silueta para pintarlo, colores y horarios de la iglesia viajan dentro de los ajustes (también al TV).
+  const settings = useMemo(() => withChurchTexts({ ...rawSettings, ...churchStage(church) }, church), [rawSettings, church]);
+  // Diseño predeterminado de la iglesia (Mi iglesia → Pantalla de espera): se aplica cuando es nuevo o cambió.
+  useEffect(() => {
+    const d = church?.standby_designs?.find(x => x.id === church.standby_default);
+    if (!d) return;
+    const stamp = JSON.stringify(d);
+    setSettings(s => s.standbyApplied === stamp ? s : { ...s, ...applyDesign(d), standbyApplied: stamp });
+  }, [church?.standby_default, church?.standby_designs]);
   const [index, setIndex] = useState(0);
   const [hold, setHold] = useState(false);          // pantalla de espera activa
   const [override, setOverride] = useState(null);   // { items:[diapositivas], i } texto libre o versículos en vivo
@@ -93,8 +101,8 @@ export default function Presenter({ kind, id, query }){
   useEffect(() => { localStorage.setItem('idd_present', JSON.stringify(rawSettings)); }, [rawSettings]);
 
   const slides = useMemo(() => songs ? buildSlides(songs, settings) : [], [songs, settings]);
-  const theme = themeById(settings.theme, uploaded);
-  const sbTheme = standbyThemeOf(settings, theme, uploaded);
+  const theme = themeById(settings.theme, uploaded, church?.images);
+  const sbTheme = standbyThemeOf(settings, theme, uploaded, church?.images);
   const sbSlide = standbySlide(settings);
   const cur = slides[Math.min(index, slides.length - 1)];
   const nextSlide = slides[index + 1];
@@ -112,6 +120,11 @@ export default function Presenter({ kind, id, query }){
 
   const go = useCallback(d => {
     if (hold) { setHold(false); return; }
+    if (override?.gallery) { // galería de imágenes (prédicas, avisos): pasa de una imagen a otra y se queda en la primera/última
+      const ni = Math.max(0, Math.min(override.items.length - 1, override.i + d));
+      if (ni !== override.i) setOverride({ ...override, i: ni });
+      return;
+    }
     if (override) { // versículos / texto: avanza dentro de la secuencia y al terminar vuelve a la canción donde estaba
       const ni = override.i + d;
       setOverride(ni >= 0 && ni < override.items.length ? { ...override, i: ni } : null);
@@ -188,6 +201,13 @@ export default function Presenter({ kind, id, query }){
   }, [liveGroup]);
 
   const set = patch => setSettings(s => ({ ...s, ...patch }));
+  // Cuenta regresiva: «empieza en N minutos» (número) o hasta una hora (HH:MM); se muestra al instante en la pantalla de espera.
+  const startCount = v => {
+    const now = Date.now(), until = typeof v === 'number' ? now + v * 60000 : timeTarget(v);
+    if (!until || until <= now) { toast('Elegí una hora que todavía no pasó', 'error'); return; }
+    set({ countUntil: until, countFrom: now }); setOverride(null); setHold(true);
+  };
+  const stopCount = () => set({ countUntil: 0, countFrom: 0 });
   const togglePanel = p => setPanel(x => x === p ? null : p);
 
   async function saveSong(si, chart){
@@ -215,7 +235,7 @@ export default function Presenter({ kind, id, query }){
   if (error) return <div className="present-wrap"><ErrorBox error={error} /><a href={backHref}>Volver</a></div>;
   if (!songs) return <div className="present-wrap"><Spinner /></div>;
   const songStarts = slides.map((s, i) => [s, i]).filter(([s, i]) => i === 0 || slides[i - 1].song !== s.song);
-  const liveLabel = { espera: 'Pantalla de espera', pausa: 'Pantalla de espera', texto: 'Texto libre', imagen: `Imagen · ${ov?.name || ''}`, biblia: `${ov?.reference}${override?.items.length > 1 ? ` (${override.i + 1}/${override.items.length})` : ''}`, cancion: cur?.songTitle }[live.what];
+  const liveLabel = { espera: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', pausa: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', texto: 'Texto libre', imagen: `Imagen${override?.items.length > 1 ? ` ${override.i + 1} de ${override.items.length}` : ''} · ${ov?.name || ''}`, biblia: `${ov?.reference}${override?.items.length > 1 ? ` (${override.i + 1}/${override.items.length})` : ''}`, cancion: cur?.songTitle }[live.what];
   async function addSong(songId){
     if (!songId) return;
     try { const s = await api(`/songs/${songId}`); setSongs(list => [...list, s]); toast(`"${s.title}" agregada a esta proyección`); } catch (e) { toast(e.message, 'error'); }
@@ -245,6 +265,7 @@ export default function Presenter({ kind, id, query }){
   }
   const outLabel = cast.status === 'connected' ? (screenOpen ? 'TV + proyector' : 'Transmitiendo') : screenOpen ? 'Proyector conectado' : 'Proyector / TV';
   const live_ = cast.status === 'connected' || screenOpen;
+  const counting = countActive(settings);
 
   return <div className="present-wrap">
     <header className="present-bar">
@@ -256,7 +277,7 @@ export default function Presenter({ kind, id, query }){
         <button className={`btn ghost-dark ${panel === 'text' ? 'on' : ''}`} onClick={() => togglePanel('text')}><MessageSquareText size={16} /> Texto libre</button>
         <button className={`btn ghost-dark ${panel === 'media' ? 'on' : ''}`} onClick={() => togglePanel('media')}><ImageIcon size={16} /> Imágenes</button>
         <button className={`btn ghost-dark ${panel === 'style' ? 'on' : ''}`} onClick={() => togglePanel('style')}><Palette size={16} /> Plantilla</button>
-        <button className="btn ghost-dark" onClick={() => stageRef.current?.requestFullscreen?.().catch(() => {})} title="Pantalla completa (F)"><Maximize size={16} /></button>
+        <WorkFullscreen />
         <button className={`btn ${live_ ? 'live' : 'gold'} ${panel === 'output' ? 'on' : ''}`} onClick={() => togglePanel('output')} title="Chromecast, Smart TV o proyector por HDMI"><Cast size={16} /> {outLabel}</button>
       </div>
     </header>
@@ -295,21 +316,29 @@ export default function Presenter({ kind, id, query }){
         <div className="present-controls">
           <button className="btn big" onClick={() => go(-1)} disabled={index === 0 && !hold && !(override?.i > 0)}><ChevronLeft size={22} /> Anterior</button>
           <button className={`btn big ${hold ? 'gold' : ''}`} onClick={() => setHold(h => !h)} title="Tecla B o el botón de pantalla en blanco del control"><Coffee size={18} /> {hold ? 'Volver a la letra' : 'Pantalla de espera'}</button>
-          <button className="btn big primary" onClick={() => go(1)} disabled={index >= slides.length - 1 && !hold && !override}>Siguiente <ChevronRight size={22} /></button>
+          <label className={`btn big count-pick ${counting ? 'gold' : ''}`} title="Cuenta regresiva en la pantalla de espera (proyector y TV)"><Timer size={18} />
+            <select value="" onChange={e => { const v = e.target.value; e.target.value = ''; if (v === 'stop') stopCount(); else if (v) startCount(Number(v)); }}>
+              <option value="">{counting ? 'Cuenta en curso' : 'Cuenta regresiva'}</option>
+              {COUNT_MINUTES.map(m => <option key={m} value={m}>Empieza en {m} {m === 1 ? 'minuto' : 'minutos'}</option>)}
+              {counting && <option value="stop">Detener la cuenta</option>}
+            </select></label>
+          <button className="btn big primary" onClick={() => go(1)} disabled={(index >= slides.length - 1 && !hold && !override) || (!hold && !!override?.gallery && override.i >= override.items.length - 1)}>Siguiente <ChevronRight size={22} /></button>
         </div>
         <div className="next-row">
           <div className="next-prev"><small>Sigue</small><div className="mini-stage"><Stage slide={nextView.slide} theme={nextView.theme} settings={settings} animate={false} /></div></div>
           <p className="hint">Avanzá con <kbd>→</kbd> <kbd>Espacio</kbd> o el control remoto · Volvé con <kbd>←</kbd> · <kbd>B</kbd> pantalla de espera · <kbd>Esc</kbd> quita el versículo, texto o imagen · <kbd>F</kbd> pantalla completa.<br />
-            Para el proyector o el TV tocá <b>{outLabel}</b>: transmití a un <b>Chromecast</b> o abrí la ventana en la pantalla <b>HDMI</b>. Desde acá seguís controlando; al salir, queda la pantalla de espera.</p>
+            Para el proyector o el TV tocá <b>{outLabel}</b>: transmití a un <b>Chromecast</b> o abrí la ventana en la pantalla <b>HDMI</b>. Desde acá seguís controlando; al salir, queda la pantalla de espera.<br />
+            El botón <Maximize size={12} /> de arriba amplía esta pantalla de trabajo. <kbd>F</kbd> o doble clic en la vista previa muestran solo lo proyectado (si proyectás desde esta misma pantalla).</p>
         </div>
       </main>
       {panel === 'edit' && <EditPanel songs={songs} current={cur?.song ?? 0} onSave={saveSong} onClose={() => setPanel(null)} />}
       {panel === 'bible' && <BiblePanel liveRef={ov?.bible ? ov.reference : null} onProject={(items, i) => { setOverride({ items, i }); setHold(false); }} onClose={() => setPanel(null)} />}
       {panel === 'text' && <TextPanel override={override} setOverride={o => { setOverride(o ? { items: [o], i: 0 } : null); setHold(false); }} theme={theme} settings={settings} onClose={() => setPanel(null)} />}
       {panel === 'media' && <MediaPanel groups={groups} libGroup={libGroup} setLibGroup={setLibGroup} items={uploaded} reload={loadImages} settings={settings} set={set}
-        liveImageId={ov?.kind === 'image' ? ov.imageId : null} onProject={b => { setOverride({ items: [{ kind: 'image', imageId: b.id, name: b.original_name }], i: 0 }); setHold(false); }}
+        liveImageId={ov?.kind === 'image' ? ov.imageId : null} liveIndex={override?.gallery ? override.i : null} liveCount={override?.gallery ? override.items.length : 0}
+        onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
-      {panel === 'style' && <StylePanel settings={settings} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onClose={() => setPanel(null)} />}
+      {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
       {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} onClose={() => setPanel(null)} />}
     </div>
   </div>;
@@ -376,11 +405,30 @@ function TextPanel({ override, setOverride, theme, settings, onClose }){
   </aside>;
 }
 
+/** Pantalla completa de la pantalla de trabajo (repertorio, vista previa y paneles), no solo de lo proyectado. */
+function WorkFullscreen(){
+  const [fs, setFs] = useState(() => !!document.fullscreenElement);
+  useEffect(() => { const f = () => setFs(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); }, []);
+  if (!document.documentElement.requestFullscreen) return null;
+  return <button className="btn ghost-dark" title={fs ? 'Salir de pantalla completa' : 'Ampliar la pantalla de trabajo'}
+    onClick={() => fs ? document.exitFullscreen().catch(() => {}) : document.documentElement.requestFullscreen().catch(() => {})}>{fs ? <Minimize size={16} /> : <Maximize size={16} />}</button>;
+}
+
 /* ---------- Plantilla, texto y pantalla de espera ---------- */
-function StylePanel({ settings, set, reset, theme, uploaded, openMedia, song, onClose }){
+function StylePanel({ settings, raw, church, set, reset, theme, uploaded, openMedia, song, onCount, onClose }){
+  const toast = useToast();
   const sample = { kind: 'lyrics', lines: ['Santo, santo'] };
   const [scope, setScope] = useState('all');   // 'all' | 'song'
-  const groups = ['Todas', ...new Set(THEMES.map(t => t.group)), 'Mis imágenes'];
+  const churchImgs = church?.images || [];
+  const groups = ['Todas', ...new Set(THEMES.map(t => t.group)), 'Imágenes de la iglesia', 'Mis imágenes'];
+  // Guardar la pantalla de espera actual como diseño de la iglesia (administración de la iglesia).
+  async function saveToChurch(){
+    const name = await askText('Nombre del diseño (lo verán todos en la iglesia)', { title: 'Guardar en la iglesia', value: 'Mi pantalla de espera', ok: 'Guardar' });
+    if (!name?.trim()) return;
+    const d = { id: Math.random().toString(36).slice(2, 10), name: name.trim(), ...designOf(raw) };
+    try { setChurch(await api('/church', { method: 'PUT', body: { standby_designs: [...(church.standby_designs || []), d], ...(!church.standby_default ? { standby_default: d.id } : {}) } })); toast(`Diseño «${d.name}» guardado en la iglesia`); }
+    catch (e) { toast(e.message, 'error'); }
+  }
   const [cat, setCat] = useState('Todas');
   const songTheme = song && settings.songThemes?.[song.id];
   const selected = scope === 'song' && song ? songTheme : settings.theme;
@@ -392,18 +440,9 @@ function StylePanel({ settings, set, reset, theme, uploaded, openMedia, song, on
     <div className="pp-head"><b><Palette size={16} /> Plantilla</b><button className="icon-btn dark" onClick={onClose}><X size={16} /></button></div>
 
     <h4><Coffee size={14} /> Pantalla de espera</h4>
-    <div className="mini-stage"><Stage slide={standbySlide(settings)} theme={standbyThemeOf(settings, theme, uploaded)} settings={settings} animate={false} /></div>
-    <label className="pp-row"><span>Mostrar</span><select value={settings.standbyMode} onChange={e => set({ standbyMode: e.target.value })}>{Object.entries(STANDBY_MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-    {settings.standbyMode !== 'negro' && <label className="pp-row"><span>Fondo</span><select value={settings.standbyTheme} onChange={e => set({ standbyTheme: e.target.value })}>
-      <option value="same">El mismo de la letra</option>
-      {THEMES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-      {uploaded.map(b => <option key={b.id} value={'img:' + b.id}>Imagen: {b.original_name}</option>)}
-    </select></label>}
-    {settings.standbyMode === 'logo' && <>
-      <input className="pp-input" value={settings.standbyTitle} onChange={e => set({ standbyTitle: e.target.value })} placeholder="Título" />
-      <input className="pp-input" value={settings.standbySub} onChange={e => set({ standbySub: e.target.value })} placeholder="Subtítulo / mensaje" />
-      <label className="pp-check"><input type="checkbox" checked={settings.standbyLogo} onChange={e => set({ standbyLogo: e.target.checked })} /> Mostrar el logo</label>
-    </>}
+    <StandbyEditor dark value={raw} onChange={set} church={church} uploaded={uploaded} lyricsTheme={theme} onUploadGroup={openMedia} onCount={onCount}
+      designs={church?.standby_designs} defaultId={church?.standby_default} />
+    {church?.can_edit && <button className="btn ghost-dark sm" onClick={saveToChurch}><Save size={14} /> Guardar como diseño de la iglesia</button>}
 
     <h4><Palette size={14} /> Fondo de la letra · {THEMES.length + uploaded.length} diseños</h4>
     {song && <div className="seg-toggle">
@@ -412,7 +451,12 @@ function StylePanel({ settings, set, reset, theme, uploaded, openMedia, song, on
     </div>}
     {scope === 'song' && songTheme && <button className="link-btn small" onClick={() => { const { [song.id]: _, ...rest } = settings.songThemes; set({ songThemes: rest }); }}>Quitar el fondo propio de esta canción</button>}
     <div className="cat-chips">{groups.map(g => <button key={g} className={cat === g ? 'on' : ''} onClick={() => setCat(g)}>{g}</button>)}</div>
-    {cat !== 'Mis imágenes' && <div className="theme-grid">{visible.map(t => <Thumb key={t.id} t={t} />)}</div>}
+    {cat !== 'Mis imágenes' && cat !== 'Imágenes de la iglesia' && <div className="theme-grid">{visible.map(t => <Thumb key={t.id} t={t} />)}</div>}
+    {(cat === 'Todas' || cat === 'Imágenes de la iglesia') && churchImgs.length > 0 && <>
+      {cat === 'Todas' && <h4>Imágenes de la iglesia</h4>}
+      <div className="theme-grid">{churchImgs.map(i => <Thumb key={i.id} t={themeById(churchImageId(church, i), [], churchImgs)} />)}</div>
+    </>}
+    {cat === 'Imágenes de la iglesia' && !churchImgs.length && <p className="muted small">La librería de la iglesia está vacía. Se sube desde «Pantalla de espera → Fondo → Imágenes de la iglesia» o en Mi iglesia.</p>}
     {(cat === 'Todas' || cat === 'Mis imágenes') && <>
       {cat === 'Todas' && <h4>Mis imágenes</h4>}
       {uploaded.length > 0 && <div className="theme-grid">{uploaded.map(b => <Thumb key={b.id} t={themeById('img:' + b.id, uploaded)} />)}</div>}

@@ -111,7 +111,8 @@ r.delete('/churches/:id', async (req, res) => {
     const f = (await t.query(`SELECT storage_name FROM song_files WHERE song_id = ANY($1) OR uploaded_by = ANY($3)
       UNION ALL SELECT storage_name FROM group_backgrounds WHERE group_id = ANY($2)
       UNION ALL SELECT settings->>'logo' FROM churches WHERE id=$4 AND settings->>'logo' IS NOT NULL
-      UNION ALL SELECT settings->>'cover_image' FROM churches WHERE id=$4 AND settings->>'cover_image' IS NOT NULL`, [sids, gids, uids, c.id])).rows.map(x => x.storage_name);
+      UNION ALL SELECT settings->>'cover_image' FROM churches WHERE id=$4 AND settings->>'cover_image' IS NOT NULL
+      UNION ALL SELECT i->>'file' FROM churches, jsonb_array_elements(CASE WHEN jsonb_typeof(settings->'images') = 'array' THEN settings->'images' ELSE '[]'::jsonb END) i WHERE churches.id=$4`, [sids, gids, uids, c.id])).rows.map(x => x.storage_name);
     await t.query('DELETE FROM audit_logs WHERE group_id = ANY($1) OR actor_user_id = ANY($2)', [gids, uids]);
     await t.query('DELETE FROM setlists WHERE group_id = ANY($1) OR created_by = ANY($2)', [gids, uids]);
     await t.query('DELETE FROM setlist_items WHERE song_id = ANY($1)', [sids]);
