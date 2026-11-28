@@ -26,14 +26,15 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [follow, setFollow] = useState(true);
   const [size, setSize] = useState(() => pref('idd_mus_size', tv ? 30 : 20));
   const [chords, setChords] = useState(() => pref('idd_mus_chords', true));
-  const [shifts, setShifts] = useState(() => pref('idd_mus_shift', {}));
+  const [shifts, setShifts] = useState(() => pref('idd_mus_shift2', {}));
   const [awake, setAwake] = useState(false);
   const [ready, setReady] = useState(!receiver);   // en el TV espera el token que manda el presentador
   const bodyRef = useRef(null);
+  const manual = useRef(!!initialGroup);           // eligió el grupo a mano: no se cambia solo
 
   useEffect(() => save('idd_mus_size', size), [size]);
   useEffect(() => save('idd_mus_chords', chords), [chords]);
-  useEffect(() => save('idd_mus_shift', shifts), [shifts]);
+  useEffect(() => save('idd_mus_shift2', shifts), [shifts]);
   useEffect(() => { if (groupId && !receiver) save('idd_mus_group', groupId); }, [groupId]);
   useEffect(() => { document.title = 'SION Music · Músicos'; }, []);
 
@@ -51,7 +52,12 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     if (!ready || receiver) return;
     const load = () => groupLiveList().then(d => {
       setSessions(d.items);
-      setGroupId(g => g && d.items.some(x => x.group_id === g) ? g : (d.items.find(x => x.active) || d.items[0])?.group_id || null);
+      // Si el grupo guardado no está proyectando y otro sí, se pasa solo al que proyecta (salvo elección manual).
+      setGroupId(g => {
+        const cur = d.items.find(x => x.group_id === g), active = d.items.find(x => x.active);
+        if (cur && (cur.active || manual.current || !active)) return g;
+        return (active || d.items[0])?.group_id || null;
+      });
     }).catch(() => setSessions([]));
     load();
     const t = setInterval(load, 15000);
@@ -64,7 +70,8 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     return subscribeLive(groupId, { onSetlist: setSetlist, onPos: setPos, onEnd: () => { setSetlist(null); setPos(null); }, onStatus: setStatus });
   }, [ready, groupId]);
 
-  const liveSong = pos?.song ?? 0;
+  const byId = pos?.songId != null && setlist?.songs ? setlist.songs.findIndex(s => s.id === pos.songId) : -1;
+  const liveSong = byId >= 0 ? byId : pos?.song ?? 0;
   const shown = follow || view === null ? liveSong : view;
   const song = setlist?.songs?.[shown];
   const shift = song ? shifts[song.id] || 0 : 0;
@@ -103,7 +110,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     {!tv && <header className="mus-bar">
       <a className="icon-btn dark" href="#/" title="Salir"><ArrowLeft size={18} /></a>
       <div className="mus-title"><b><Guitar size={16} /> Músicos</b>
-        {sessions?.length > 1 ? <select value={groupId || ''} onChange={e => setGroupId(e.target.value)}>{sessions.map(s => <option key={s.group_id} value={s.group_id}>{s.active ? '● ' : ''}{s.group_name}</option>)}</select> : <small>{groupName}</small>}
+        {sessions?.length > 1 ? <select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); }}>{sessions.map(s => <option key={s.group_id} value={s.group_id}>{s.active ? '● ' : ''}{s.group_name}</option>)}</select> : <small>{groupName}</small>}
       </div>
       <span className={`mus-status ${status}`}>{status === 'live' ? (setlist ? <><Radio size={13} /> En vivo</> : 'Esperando proyección') : status === 'offline' ? <><WifiOff size={13} /> Reconectando…</> : status === 'denied' ? 'Sin acceso' : <Loader2 className="spin" size={13} />}</span>
       <div className="mus-tools">
@@ -135,7 +142,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
       {song && <>
         <div className="mus-head">
           <h1>{song.title}</h1>
-          <div className="mus-meta">{key && <span>Tono <b>{key}</b></span>}{song.tempo_bpm && <span>{song.tempo_bpm} BPM</span>}{song.time_signature && <span>{song.time_signature}</span>}{song.author && <span>{song.author}</span>}
+          <div className="mus-meta">{key && <span>Tono <b>{key}</b>{song.service_key && !shift ? ' (del culto)' : ''}</span>}{song.tempo_bpm && <span>{song.tempo_bpm} BPM</span>}{song.time_signature && <span>{song.time_signature}</span>}{song.author && <span>{song.author}</span>}
             {tv && setlist.songs.length > 1 && <span>{shown + 1}/{setlist.songs.length}</span>}</div>
         </div>
         <ChartView sections={sections} showChords={chords} fontSize={tv ? 'clamp(16px, 2.3vw, 44px)' : size} activeSec={activeSec} />

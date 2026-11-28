@@ -12,7 +12,7 @@ import MediaPanel from '../components/MediaPanel.jsx';
 import { castSend, musicCast, isCastReceiver, listenAsReceiver } from '../lib/cast.js';
 import { publishLive } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
-import { lyricSlides, parseChart, serializeChart } from '../lib/chart.js';
+import { lyricSlides, parseChart, serializeChart, keyDistance, flatKey, transposeChord, transposeSections } from '../lib/chart.js';
 import { THEMES, FONTS, DEFAULT_SETTINGS, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
 import { ask, askText } from '../lib/dialog.jsx';
 import StandbyEditor, { standbyThemeOf } from '../components/StandbyEditor.jsx';
@@ -86,7 +86,7 @@ export default function Presenter({ kind, id, query }){
           const ev = await api(`/events/${id}`);
           const list = await Promise.all(ev.items.map(it => api(`/songs/${it.song_id}`)));
           if (query?.song) focusSong.current = query.song;
-          setSongs(list); setTitle(ev.title); setGroupId(ev.group_id); setBackHref(`#/events/${id}`);
+          setSongs(list.map((s, i) => ({ ...s, performance_key: ev.items[i]?.performance_key || '' }))); setTitle(ev.title); setGroupId(ev.group_id); setBackHref(`#/events/${id}`);
         } else {
           const s = await api(`/songs/${id}`);
           setSongs([s]); setTitle(s.title); setGroupId(s.group_id); setBackHref(`#/songs/${id}`);
@@ -182,9 +182,15 @@ export default function Presenter({ kind, id, query }){
 
   // ---- Músicos: repertorio con acordes y posición en vivo (tablets, teléfonos y segundo Chromecast) ----
   const liveGroup = groupId || groups[0]?.id || null;
-  const setlistBody = useMemo(() => songs && { title, songs: songs.map(s => ({ id: s.id, title: s.title, author: s.author && !/demo|ejemplo/i.test(s.author) ? s.author : '', original_key: s.original_key, tempo_bpm: s.tempo_bpm, time_signature: s.time_signature, lyrics_sections: s.lyrics_sections })) }, [songs, title]);
+  // Los músicos reciben los acordes en el TONO DEL CULTO (el que eligieron en el repertorio), no en el original.
+  const setlistBody = useMemo(() => songs && { title, songs: songs.map(s => {
+    const steps = s.performance_key && s.original_key ? keyDistance(s.original_key, s.performance_key) : 0;
+    const flat = steps ? flatKey(s.performance_key) ?? undefined : undefined;
+    return { id: s.id, title: s.title, author: s.author && !/demo|ejemplo/i.test(s.author) ? s.author : '', original_key: steps ? transposeChord(s.original_key, steps, flat) : s.original_key,
+      service_key: !!steps, tempo_bpm: s.tempo_bpm, time_signature: s.time_signature, lyrics_sections: steps ? transposeSections(s.lyrics_sections, steps, flat) : s.lyrics_sections };
+  }) }, [songs, title]);
   const posBody = {
-    what: live.what, song: cur?.song ?? 0, sec: cur?.sec ?? -1, part: cur?.part ?? 0, parts: cur?.parts ?? 0, label: cur?.label || '', slideKind: cur?.kind,
+    what: live.what, song: cur?.song ?? 0, songId: cur ? songs?.[cur.song]?.id ?? null : null, sec: cur?.sec ?? -1, part: cur?.part ?? 0, parts: cur?.parts ?? 0, label: cur?.label || '', slideKind: cur?.kind,
     text: ov && ov.kind === 'text' ? { title: ov.title || '', lines: ov.lines, reference: ov.reference || '' } : null, name: ov?.name || ''
   };
   const posKey = JSON.stringify(posBody);
@@ -195,8 +201,11 @@ export default function Presenter({ kind, id, query }){
   useEffect(() => {
     if (!liveGroup) return;
     musicCast.setInit({ type: 'live', groupId: liveGroup });
-    // Reenvía todo cada 2 minutos (por si la API se reinició o un músico entró tarde).
-    const t = setInterval(() => publishLive(liveGroup, publishedRef.current), 120000);
+    // Latido cada 15 s con la posición; si el servidor se reinició (perdió el repertorio) lo pide y se reenvía.
+    const t = setInterval(async () => {
+      const r = await publishLive(liveGroup, { pos: publishedRef.current.pos });
+      if (r?.needSetlist && publishedRef.current.setlist) publishLive(liveGroup, { setlist: publishedRef.current.setlist });
+    }, 15000);
     return () => { clearInterval(t); publishLive(liveGroup, { pos: { ...publishedRef.current.pos, what: 'espera' } }); };
   }, [liveGroup]);
 

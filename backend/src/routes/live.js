@@ -39,7 +39,8 @@ r.put('/:gid', async (req, res) => {
   }
   if (pos !== undefined) { s.pos = pos; broadcast(s, 'pos', pos); }
   s.by = req.user.fullName || req.user.email || ''; s.updatedAt = Date.now();
-  res.json({ ok: true, listeners: s.clients.size });
+  // needSetlist: el servidor no tiene el repertorio (se reinició); el presentador lo vuelve a mandar.
+  res.json({ ok: true, listeners: s.clients.size, needSetlist: !s.setlist });
 });
 
 /** Termina la sesión en vivo del grupo. */
