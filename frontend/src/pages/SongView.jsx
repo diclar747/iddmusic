@@ -5,6 +5,7 @@ import { navigate } from '../router.js';
 import { useApi, Spinner, ErrorBox, Modal, useToast, Busy, fmtAgo, STATUS } from '../ui.jsx';
 import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord, keyDistance } from '../lib/chart.js';
+import { ask } from '../lib/dialog.jsx';
 
 export default function SongView({ id, query }){
   const toast = useToast();
@@ -24,7 +25,7 @@ export default function SongView({ id, query }){
   const key = song.original_key ? transposeChord(song.original_key, shift, flat || undefined) : null;
 
   async function remove(){
-    if (!confirm(`¿Eliminar "${song.title}" y sus archivos? No se puede deshacer.`)) return;
+    if (!(await ask(`¿Eliminar "${song.title}" y sus archivos? No se puede deshacer.`))) return;
     try { await api(`/songs/${id}`, { method: 'DELETE' }); toast('Canción eliminada'); navigate(`/groups/${song.group_id}`); } catch (e) { toast(e.message, 'error'); }
   }
   async function approve(){
@@ -97,7 +98,7 @@ function Files({ song, reload, onOpen }){
     try { await api(`/songs/${song.id}/files`, { method: 'POST', form }); toast('Archivo adjuntado'); reload(); } catch (err) { toast(err.message, 'error'); } finally { setBusy(false); }
   }
   async function remove(f){
-    if (!confirm(`¿Quitar "${f.original_name}"?`)) return;
+    if (!(await ask(`¿Quitar "${f.original_name}"?`))) return;
     try { await api(`/songs/${song.id}/files/${f.id}`, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, 'error'); }
   }
   return <section className="panel">
@@ -128,7 +129,7 @@ function Versions({ song, onClose, onRestored }){
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
   async function restore(v){
-    if (!confirm(`¿Restaurar la versión ${v.version_number}? El estado actual queda guardado en el historial.`)) return;
+    if (!(await ask(`¿Restaurar la versión ${v.version_number}? El estado actual queda guardado en el historial.`))) return;
     setBusy(true);
     try { await api(`/songs/${song.id}/versions/${v.id}/restore`, { method: 'POST' }); toast('Versión restaurada'); onRestored(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   }

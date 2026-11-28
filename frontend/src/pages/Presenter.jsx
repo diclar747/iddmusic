@@ -14,6 +14,7 @@ import { publishLive } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import { lyricSlides, parseChart, serializeChart } from '../lib/chart.js';
 import { THEMES, FONTS, DEFAULT_SETTINGS, STANDBY_MODES, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
+import { ask } from '../lib/dialog.jsx';
 
 const CHANNEL = 'idd-present';
 const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n']);
@@ -224,8 +225,8 @@ export default function Presenter({ kind, id, query }){
     focusSong.current = songs[cur?.song ?? 0]?.id;
     setSongs(list => { const a = [...list]; [a[si], a[j]] = [a[j], a[si]]; return a; });
   }
-  function removeSong(si){
-    if (!confirm(`¿Quitar "${songs[si].title}" de esta proyección? (No se borra del cancionero)`)) return;
+  async function removeSong(si){
+    if (!(await ask(`¿Quitar "${songs[si].title}" de esta proyección? (No se borra del cancionero)`))) return;
     const keep = cur?.song === si ? songs[si + 1]?.id || songs[si - 1]?.id : songs[cur?.song ?? 0]?.id;
     focusSong.current = keep ?? null;
     setSongs(list => list.filter((_, k) => k !== si));
@@ -321,7 +322,7 @@ function EditPanel({ songs, current, onSave, onClose }){
   const [chart, setChart] = useState(() => serializeChart(songs[current]?.lyrics_sections));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const pick = n => { if (dirty && !confirm('Hay cambios sin guardar. ¿Descartarlos?')) return; setSi(n); setChart(serializeChart(songs[n].lyrics_sections)); setDirty(false); };
+  const pick = async n => { if (dirty && !(await ask('Hay cambios sin guardar. ¿Descartarlos?', { ok: 'Descartar' }))) return; setSi(n); setChart(serializeChart(songs[n].lyrics_sections)); setDirty(false); };
   const count = useMemo(() => lyricSlides(parseChart(chart).sections, 2).length, [chart]);
   async function save(){
     setBusy(true);

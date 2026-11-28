@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useApi, Spinner, ErrorBox, useToast } from '../ui.jsx';
 import Stage from './Stage.jsx';
 import { THEMES, DEFAULT_SETTINGS, themeById, prepareImage } from '../lib/themes.js';
+import { ask } from '../lib/dialog.jsx';
 
 /** Galería de plantillas incluidas + imágenes propias del grupo para proyectar. */
 export default function Backgrounds({ groupId }){
@@ -17,7 +18,7 @@ export default function Backgrounds({ groupId }){
     try { for (const f of files) { const form = new FormData(); form.append('file', await prepareImage(f)); await api(`/groups/${groupId}/backgrounds`, { method: 'POST', form }); } toast('Fondo agregado'); reload(); }
     catch (err) { toast(err.message, 'error'); } finally { setBusy(false); }
   }
-  async function remove(b){ if (!confirm(`¿Quitar "${b.original_name}"?`)) return; try { await api(`/groups/${groupId}/backgrounds/${b.id}`, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, 'error'); } }
+  async function remove(b){ if (!(await ask(`¿Quitar "${b.original_name}"?`))) return; try { await api(`/groups/${groupId}/backgrounds/${b.id}`, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, 'error'); } }
   return <>
     <div className="panel-head"><h2>Fondos de proyección</h2>
       <label className={`btn primary sm ${busy ? 'disabled' : ''}`}><Upload size={15} /> {busy ? 'Subiendo…' : 'Subir imagen propia'}<input type="file" hidden multiple accept="image/jpeg,image/png,image/webp" onChange={upload} disabled={busy} /></label></div>

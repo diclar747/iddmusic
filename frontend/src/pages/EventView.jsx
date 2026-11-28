@@ -8,6 +8,7 @@ import { KEYS, transposeSections, transposeChord, keyDistance } from '../lib/cha
 import ChartView from '../components/ChartView.jsx';
 import ChurchSongbook from '../components/ChurchSongbook.jsx';
 import { useChurch, churchCover } from '../components/TopBar.jsx';
+import { ask } from '../lib/dialog.jsx';
 
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -134,7 +135,7 @@ export default function EventView({ id }){
   }
   const update = (item, patch) => call(`/events/${id}/items/${item.id}`, { method: 'PATCH', body: patch });
   async function remove(){
-    if (!confirm(`¿Eliminar "${e.title}"?`)) return;
+    if (!(await ask(`¿Eliminar "${e.title}"?`))) return;
     try { await api(`/events/${id}`, { method: 'DELETE' }); toast('Evento eliminado'); navigate(`/groups/${e.group_id}/agenda`); } catch (err) { toast(err.message, 'error'); }
   }
   const back = `event=${id}&group=${e.group_id}`;
@@ -187,7 +188,7 @@ export default function EventView({ id }){
                 <option value="">—</option>{group.data?.members.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
               </select></label>
           </span>
-          <button className="icon-btn sm danger rep-del" onClick={() => confirm(`¿Quitar "${it.title}" del repertorio?`) && call(`/events/${id}/items/${it.id}`, { method: 'DELETE' })} aria-label="Quitar" title="Quitar del repertorio"><X size={14} /></button>
+          <button className="icon-btn sm danger rep-del" onClick={async () => (await ask(`¿Quitar "${it.title}" del repertorio?`)) && call(`/events/${id}/items/${it.id}`, { method: 'DELETE' })} aria-label="Quitar" title="Quitar del repertorio"><X size={14} /></button>
         </li>)}</ol> : <div className="rep-empty"><Music2 size={28} /><b>Todavía no hay canciones para este culto</b><span>Buscalas en el cancionero, creá una nueva o importala desde internet, PDF o foto.</span></div>}
       </section>
 

@@ -9,6 +9,7 @@ import { SongRow, EventCard } from './Home.jsx';
 import { GroupForm } from './Groups.jsx';
 import EventForm from '../components/EventForm.jsx';
 import Backgrounds from '../components/Backgrounds.jsx';
+import { ask, askText } from '../lib/dialog.jsx';
 
 const ACTIONS = {
   'group.create': 'creó el grupo', 'group.update': 'editó el grupo', 'member.add': 'agregó a un integrante', 'member.remove': 'quitó a un integrante', 'member.leave': 'salió del grupo',
@@ -26,7 +27,7 @@ export default function GroupDetail({ id, tab, user }){
   const leader = group.my_role === 'leader';
   const setTab = t => navigate(`/groups/${id}/${t}`, { replace: true });
   async function remove(){
-    if (!confirm(`¿Eliminar el grupo "${group.name}" con todas sus canciones, eventos y archivos? No se puede deshacer.`)) return;
+    if (!(await ask(`¿Eliminar el grupo "${group.name}" con todas sus canciones, eventos y archivos? No se puede deshacer.`))) return;
     try { await api(`/groups/${id}`, { method: 'DELETE' }); toast('Grupo eliminado'); navigate('/groups'); } catch (e) { toast(e.message, 'error'); }
   }
   return <>
@@ -82,17 +83,17 @@ function Members({ group, leader, user, reload }){
   async function setRole(m, role){ try { await api(`/groups/${group.id}/members/${m.id}`, { method: 'PATCH', body: { group_role: role } }); reload(); } catch (e) { toast(e.message, 'error'); } }
   async function remove(m){
     const self = m.id === user.id;
-    if (!confirm(self ? '¿Salir de este grupo?' : `¿Quitar a ${m.full_name} del grupo?`)) return;
+    if (!(await ask(self ? '¿Salir de este grupo?' : `¿Quitar a ${m.full_name} del grupo?`))) return;
     try { await api(`/groups/${group.id}/members/${m.id}`, { method: 'DELETE' }); if (self) navigate('/groups'); else reload(); } catch (e) { toast(e.message, 'error'); }
   }
   async function setPassword(m){
-    const v = prompt(`Nueva contraseña para ${m.full_name} (mínimo 6 caracteres, fácil de recordar):`, '');
+    const v = await askText(`Nueva contraseña para ${m.full_name}.`, { title: 'Cambiar contraseña', hint: 'Mínimo 6 caracteres, fácil de recordar.' });
     if (v === null) return;
     if (v.trim().length < 6) { toast('La contraseña debe tener al menos 6 caracteres', 'error'); return; }
     try { await api(`/groups/${group.id}/members/${m.id}`, { method: 'PATCH', body: { password: v.trim() } }); setCreated({ full_name: m.full_name, email: m.email, phone: m.phone, temp_password: v.trim() }); } catch (e) { toast(e.message, 'error'); }
   }
   async function editPhone(m){
-    const v = prompt(`WhatsApp de ${m.full_name} (ej.: 0981 123 456). Dejalo vacío para quitarlo.`, m.phone ? fmtPhone(m.phone) : '');
+    const v = await askText(`WhatsApp de ${m.full_name}.`, { title: 'WhatsApp', type: 'tel', value: m.phone ? fmtPhone(m.phone) : '', placeholder: '0981 123 456', hint: 'Dejalo vacío para quitarlo.' });
     if (v === null) return;
     try { await api(`/groups/${group.id}/members/${m.id}`, { method: 'PATCH', body: { phone: v } }); toast('WhatsApp actualizado'); reload(); } catch (e) { toast(e.message, 'error'); }
   }

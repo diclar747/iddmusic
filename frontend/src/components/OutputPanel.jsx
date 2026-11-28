@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cast, MonitorUp, X, RefreshCw, Monitor, Power, Tv, Info, Guitar, Copy, ExternalLink } from 'lucide-react';
 import { onCastState, startCast, stopCast, rescan, musicCast } from '../lib/cast.js';
+import { notice } from '../lib/dialog.jsx';
 
 /** Estado de la transmisión (Chromecast) para cualquier componente. */
 export function useCast(){
@@ -34,7 +35,7 @@ function MusiciansOutput({ liveGroup }){
 export function openScreenWindow(scr){
   const feat = scr ? `popup,left=${scr.availLeft},top=${scr.availTop},width=${scr.availWidth},height=${scr.availHeight}` : 'popup,width=1280,height=720';
   const w = window.open('#/screen', 'idd-screen', feat);
-  if (!w) { alert('El navegador bloqueó la ventana. Permití ventanas emergentes para este sitio (ícono en la barra de direcciones).'); return null; }
+  if (!w) { notice('El navegador bloqueó la ventana. Permití ventanas emergentes para este sitio (ícono en la barra de direcciones).'); return null; }
   if (scr) { try { w.moveTo(scr.availLeft, scr.availTop); w.resizeTo(scr.availWidth, scr.availHeight); } catch { /* */ } }
   w.focus();
   return w;

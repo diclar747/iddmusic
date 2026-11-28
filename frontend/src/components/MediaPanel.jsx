@@ -3,6 +3,7 @@ import { Image as ImageIcon, X, Upload, Trash2, Radio, Loader2 } from 'lucide-re
 import { api, protectedUrl } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { prepareImage } from '../lib/themes.js';
+import { ask } from '../lib/dialog.jsx';
 
 /** Sube imágenes de la computadora a la biblioteca del grupo (quedan para todos los integrantes). */
 export async function uploadImages(groupId, files){
@@ -35,7 +36,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items, reloa
     catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   }
   async function remove(b){
-    if (!confirm(`¿Quitar "${b.original_name}" de la biblioteca del grupo?`)) return;
+    if (!(await ask(`¿Quitar "${b.original_name}" de la biblioteca del grupo?`))) return;
     try { await api(`/groups/${libGroup}/backgrounds/${b.id}`, { method: 'DELETE' }); if (liveImageId === b.id) onClear(); reload(); } catch (e) { toast(e.message, 'error'); }
   }
   const imgId = b => 'img:' + b.id;

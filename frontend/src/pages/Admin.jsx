@@ -5,6 +5,7 @@ import { useApi, Spinner, ErrorBox, Modal, Field, Busy, useToast, Empty } from '
 import { BrandMark } from '../components/Brand.jsx';
 import { waLink, fmtPhone } from '../lib/whatsapp.js';
 import { APP_NAME } from '../lib/brand.js';
+import { ask, askText } from '../lib/dialog.jsx';
 
 const PLANS = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -35,7 +36,7 @@ export default function Admin({ user }){
     try { await api(`/platform/churches/${c.id}`, { method: 'PATCH', body }); toast(msg); reload(); } catch (e) { toast(e.message, 'error'); }
   }
   async function resetAdmin(c){
-    const pw = prompt(`Nueva contraseña para el administrador de ${c.name} (mínimo 6). Dejala vacía y se genera una fácil de recordar.`, '');
+    const pw = await askText(`Nueva contraseña para el administrador de ${c.name}.`, { title: 'Restablecer acceso', ok: 'Restablecer', placeholder: 'Vacía = se genera una fácil de recordar', hint: 'Mínimo 6 caracteres. Si la dejás vacía, se genera una.' });
     if (pw === null) return;
     try { const r = await api(`/platform/churches/${c.id}/reset-admin`, { method: 'POST', body: { password: pw } }); setAccess({ church: c.name, admin: r.admin }); } catch (e) { toast(e.message, 'error'); }
   }
@@ -76,7 +77,7 @@ export default function Admin({ user }){
             <option value="">+ Extender…</option>{PLANS.map(([m, l]) => <option key={m} value={m}>{l}</option>)}
           </select>
           {c.status === 'active'
-            ? <button className="btn sm" onClick={() => confirm(`¿Desactivar ${c.name}? Sus usuarios no podrán ingresar.`) && patch(c, { status: 'inactive' }, `${c.name} desactivada`)}><Power size={14} /> Desactivar</button>
+            ? <button className="btn sm" onClick={async () => (await ask(`¿Desactivar ${c.name}? Sus usuarios no podrán ingresar.`)) && patch(c, { status: 'inactive' }, `${c.name} desactivada`)}><Power size={14} /> Desactivar</button>
             : <button className="btn sm primary" onClick={() => patch(c, { status: 'active' }, `${c.name} activada`)}><Power size={14} /> Activar</button>}
           <button className="btn sm" onClick={() => setEditing(c)} title="Editar"><Pencil size={14} /></button>
           <button className="btn sm" onClick={() => resetAdmin(c)} title="Nueva contraseña para el administrador"><KeyRound size={14} /></button>
@@ -137,7 +138,7 @@ function Requests({ onCreate }){
         <button className="btn sm" onClick={() => onCreate(r)} title="Crear la iglesia con estos datos"><Plus size={14} /> Crear iglesia</button>
         {r.status === 'new' ? <button className="btn sm primary" onClick={() => act(r, { status: 'done' })}><Check size={14} /> Atendida</button>
           : <button className="btn sm" onClick={() => act(r, { status: 'new' })} title="Volver a pendiente"><RotateCcw size={14} /></button>}
-        <button className="btn sm danger" onClick={() => confirm(`¿Borrar la solicitud de ${r.name}?`) && act(r)} title="Borrar"><Trash2 size={14} /></button>
+        <button className="btn sm danger" onClick={async () => (await ask(`¿Borrar la solicitud de ${r.name}?`)) && act(r)} title="Borrar"><Trash2 size={14} /></button>
       </div>
     </div>)}
   </section>;

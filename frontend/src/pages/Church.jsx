@@ -7,6 +7,7 @@ import { BrandMark } from '../components/Brand.jsx';
 import { waLink, fmtPhone } from '../lib/whatsapp.js';
 import { prepareImage, themeById } from '../lib/themes.js';
 import { PALETTES, COVERS, SION_MARK } from '../lib/brand.js';
+import { ask } from '../lib/dialog.jsx';
 
 const EMPTY = { name: '', branch: '', slogan: '', address: '', city: '', maps_url: '', phone: '', email: '', pastor: '', pastor_phone: '', leader: '', leader_phone: '', schedule: '', website: '' };
 const MODES = [['light', 'Claro', Sun], ['dark', 'Oscuro', Moon], ['auto', 'Automático', MonitorSmartphone]];
@@ -42,7 +43,7 @@ export default function Church(){
     catch (err) { toast(err.message, 'error'); } finally { setBusy(''); }
   }
   async function removeImage(kind){
-    if (!confirm(kind === 'logo' ? '¿Quitar el logo? Se usará el de SION Music.' : '¿Quitar la foto de portada?')) return;
+    if (!(await ask(kind === 'logo' ? '¿Quitar el logo? Se usará el de SION Music.' : '¿Quitar la foto de portada?'))) return;
     try { setChurch(await api(`/church/${kind}`, { method: 'DELETE' })); } catch (err) { toast(err.message, 'error'); }
   }
   const logo = churchLogo(church);

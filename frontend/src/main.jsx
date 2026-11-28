@@ -35,6 +35,7 @@ import Admin from './pages/Admin.jsx';
 import Verse from './pages/Verse.jsx';
 import PushPrompt from './components/PushPrompt.jsx';
 import { syncPush } from './lib/push.js';
+import { DialogHost } from './lib/dialog.jsx';
 import { applyTheme, cachedBrand, APP_NAME } from './lib/brand.js';
 import { report, installErrorReporting } from './lib/report.js';
 
@@ -176,5 +177,5 @@ function App(){
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<ErrorBoundary><ToastProvider><App /></ToastProvider></ErrorBoundary>);
+createRoot(document.getElementById('root')).render(<ErrorBoundary><ToastProvider><App /><DialogHost /></ToastProvider></ErrorBoundary>);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => {});

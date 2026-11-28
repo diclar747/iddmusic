@@ -7,6 +7,7 @@ import { SongFields, finishForEvent } from './SongEdit.jsx';
 import { parseChart } from '../lib/chart.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import LaCuerdaPanel from '../components/LaCuerdaPanel.jsx';
+import { ask } from '../lib/dialog.jsx';
 
 const MAX_PAGES = 8;
 const MAX_SIDE = 2200;
@@ -205,7 +206,7 @@ export default function ImportAI({ groupId, eventId }){
         <div className="panel-head"><h2>Revisá y editá</h2>{result && <small className="muted">{result.pages} pág. transcriptas{result.cost ? ` · costo ${result.cost.toFixed(4)}` : ''}</small>}</div>
         <div className="banner info"><FileText size={16} /> Se guardará como <b>“Revisar transcripción”</b> y el archivo original quedará adjunto para comparar.</div>
         <SongFields value={meta} onChange={setMeta} chart={chart} onChart={setChart} />
-        <div className="actions"><button type="button" className="btn" onClick={() => { if (confirm("¿Descartar esta canción sin guardarla?")) { clearAll(); window.scrollTo({ top: 0, behavior: "smooth" }); } }} disabled={saving}><X size={16} /> Cancelar</button><Busy busy={saving} type="submit"><Save size={16} /> Guardar en el grupo</Busy></div>
+        <div className="actions"><button type="button" className="btn" onClick={async () => { if (await ask("¿Descartar esta canción sin guardarla?")) { clearAll(); window.scrollTo({ top: 0, behavior: "smooth" }); } }} disabled={saving}><X size={16} /> Cancelar</button><Busy busy={saving} type="submit"><Save size={16} /> Guardar en el grupo</Busy></div>
       </form>}
     </div>
     <ErrorBox error={groups.error} />
