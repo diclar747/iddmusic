@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Save, HelpCircle, Sparkles } from 'lucide-react';
+import { Save, HelpCircle, Sparkles, Minus, Plus, RotateCcw } from 'lucide-react';
 import { api } from '../api.js';
 import { navigate } from '../router.js';
 import { useApi, Spinner, ErrorBox, Field, Busy, useToast } from '../ui.jsx';
 import ChartView from '../components/ChartView.jsx';
-import { parseChart, serializeChart, KEYS } from '../lib/chart.js';
+import { parseChart, serializeChart, KEYS, transposeText, transposeChord, flatKey } from '../lib/chart.js';
 
 export const CHART_HELP = <div className="help">
   <p><b>Cómo escribir la canción</b></p>
@@ -20,6 +20,18 @@ export function SongFields({ value, onChange, chart, onChart }){
   const set = k => e => onChange({ ...value, [k]: e.target.value });
   const { sections } = useMemo(() => parseChart(chart), [chart]);
   const [help, setHelp] = useState(false);
+  // Cambio de tono: reescribe los acordes del texto (y la tonalidad); después se guarda normalmente.
+  const [moved, setMoved] = useState(0);
+  const [flatMode, setFlatMode] = useState(null); // null = automático según la tonalidad
+  const key = value.original_key || '';
+  function tone(steps, forceFlat = flatMode){
+    const raw = key ? transposeChord(key, steps || 12, false) : '';
+    const pref = forceFlat ?? (key ? flatKey(raw) ?? undefined : undefined);
+    onChart(transposeText(chart, steps, pref));
+    if (key) onChange({ ...value, original_key: transposeChord(key, steps || 12, pref) });
+    if (steps) setMoved(m => ((m + steps + 17) % 12) - 5); // entre -5 y +6
+  }
+  const isFlat = flatMode ?? (key ? !!flatKey(key) : /(^|\s|\[)[A-G]b/.test(chart));
   return <>
     <div className="row-2">
       <Field label="Título"><input value={value.title || ''} onChange={set('title')} required /></Field>
@@ -34,6 +46,16 @@ export function SongFields({ value, onChange, chart, onChart }){
     <div className="editor">
       <div className="ed-col">
         <div className="ed-head"><b>Letra y acordes</b><button type="button" className="txt-btn" onClick={() => setHelp(h => !h)}><HelpCircle size={15} /> Formato</button></div>
+        <div className="toolbar ed-tone">
+          <div className="tgroup"><span className="tlabel">Tono</span>
+            <button type="button" onClick={() => tone(-1)} title="Bajar medio tono todos los acordes"><Minus size={15} /></button>
+            <b className="tval" title={moved ? `${moved > 0 ? '+' : ''}${moved} semitonos desde que abriste la canción` : 'Tono actual'}>{key || (moved > 0 ? `+${moved}` : moved)}</b>
+            <button type="button" onClick={() => tone(1)} title="Subir medio tono todos los acordes"><Plus size={15} /></button>
+            <button type="button" className={`txt ${isFlat ? 'on' : ''}`} onClick={() => { const f = !isFlat; setFlatMode(f); tone(0, f); }} title={isFlat ? 'Escribir con sostenidos (#)' : 'Escribir con bemoles (♭)'}>{isFlat ? '♭' : '#'}</button>
+            {moved !== 0 && <button type="button" className="txt" onClick={() => { setFlatMode(null); tone(-moved, null); setMoved(0); }} title="Volver al tono con el que abriste la canción"><RotateCcw size={13} /> Original</button>}
+          </div>
+          {moved !== 0 && <small className="muted">{moved > 0 ? '+' : ''}{moved} semitono{Math.abs(moved) === 1 ? '' : 's'} · tocá <b>Guardar</b> para dejarla en este tono</small>}
+        </div>
         {help && CHART_HELP}
         <textarea className="mono" spellCheck={false} value={chart} onChange={e => onChart(e.target.value)} placeholder={'[Estrofa 1]\nG          D\nEscribí aquí la letra…'} />
       </div>

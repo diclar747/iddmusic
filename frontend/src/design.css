@@ -348,3 +348,5 @@ input,select,textarea,button{font-family:inherit}
 .diag-list li.ok svg{color:#15803d;flex:none}.diag-list li.bad svg{color:#b91c1c;flex:none}
 .diag-list li.bad{background:#fde8e8}:root[data-mode=dark] .diag-list li.bad{background:#3a1515}
 .diag-devs li svg{flex:none;margin-top:2px;color:var(--navy)}
+.ed-tone{position:static;padding:8px 0;margin:6px 0 8px;border-bottom:0;background:none;gap:12px}
+.ed-tone .tval{min-width:42px;text-align:center}

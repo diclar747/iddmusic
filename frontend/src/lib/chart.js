@@ -164,6 +164,37 @@ export function transposeSections(sections, steps, preferFlat){
   if (!steps) return sections || [];
   return (sections || []).map(s => ({ ...s, lines: (s.lines || []).map(l => ({ ...l, chords: (l.chords || []).map(c => ({ ...c, name: transposeChord(c.name, steps, preferFlat) })) })) }));
 }
+/** ¿Conviene escribir con bemoles en esta tonalidad? (F, Bb, Eb, Ab, Db y sus relativas menores). null si no se reconoce. */
+export function flatKey(key){
+  const m = String(key || '').trim().match(/^(Do|Re|Mi|Fa|Sol|La|Si|[A-G])(#|b)?(m(?!aj))?/);
+  if (!m) return null;
+  const n = (((m[1] in LATIN ? LATIN[m[1]] : NOTES[m[1]]) + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0)) + 12) % 12;
+  return m[3] ? [0, 2, 3, 5, 7, 10].includes(n) : [1, 3, 5, 8, 10].includes(n);
+}
+
+/**
+ * Cambia de tono el TEXTO del editor sin tocar la letra ni el formato:
+ * acordes encima de la letra (conservando la columna), acordes en línea [G] y {key: G}.
+ * steps = semitonos (0 con preferFlat solo reescribe con ♭ o #).
+ */
+export function transposeText(input, steps, preferFlat){
+  const shift = c => transposeChord(c, steps || 12, preferFlat);
+  return String(input || '').split('\n').map(line => {
+    const key = line.match(/^(\s*\{\s*key\s*:\s*)([^}]+?)(\s*\}\s*)$/i);
+    if (key) return key[1] + shift(key[2]) + key[3];
+    if (chordLine(line.replace(/\s+$/, ''))) {
+      let out = '';
+      for (const m of line.matchAll(/\S+/g)) {
+        const tok = isChord(m[0]) ? shift(m[0]) : m[0];
+        out = out.padEnd(Math.max(m.index, out.length ? out.length + 1 : 0), ' ') + tok;
+      }
+      return out;
+    }
+    if (/\[[^\]]+\]/.test(line) && !headerOf(line)) return line.replace(/\[([^\]]+)\]/g, (all, c) => isChord(c.trim()) ? `[${shift(c.trim())}]` : all);
+    return line;
+  }).join('\n');
+}
+
 /** Semitonos entre dos tonalidades ("G" → "A" = 2). */
 export function keyDistance(from, to){
   const v = k => { const m = String(k || '').match(/^(Do|Re|Mi|Fa|Sol|La|Si|[A-G])(#|b)?/); if (!m) return null; return ((m[1] in LATIN ? LATIN[m[1]] : NOTES[m[1]]) + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + 12) % 12; };
