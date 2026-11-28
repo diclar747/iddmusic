@@ -1,9 +1,9 @@
 // Versículo del día: los 2 versículos de hoy para el usuario y el control de las notificaciones de este dispositivo.
-import React, { useState } from 'react';
-import { BellRing, BellOff, Send, Share2, Sunrise, Smartphone } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BellRing, BellOff, Send, Share2, Sunrise, Smartphone, Wrench, CheckCircle2, XCircle, Stethoscope, Monitor } from 'lucide-react';
 import { api } from '../api.js';
 import { useApi, Spinner, ErrorBox, Busy, useToast } from '../ui.jsx';
-import { usePushState, enablePush, disablePush } from '../lib/push.js';
+import { usePushState, enablePush, disablePush, diagnosePush } from '../lib/push.js';
 
 const fmtDay = iso => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('es-PY', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
 
@@ -45,10 +45,38 @@ export default function Verse(){
       <div className="push-actions">
         {state === 'off' && <Busy busy={busy === 'on'} onClick={run('on', async () => { await enablePush(); toast('¡Listo! Mañana a las 6:00 te llega tu versículo del día.'); })}><BellRing size={16} /> Activar</Busy>}
         {state === 'on' && <>
-          <Busy busy={busy === 'test'} className="btn" onClick={run('test', async () => { await api('/push/test', { method: 'POST' }); toast('Enviado: en unos segundos te llega la notificación.'); })}><Send size={15} /> Enviarme uno ahora</Busy>
+          <Busy busy={busy === 'test'} className="btn" onClick={run('test', async () => { const r = await api('/push/test', { method: 'POST' }); toast(r.failed ? `Enviado a ${r.sent} de ${r.devices} dispositivos (${r.failed} con error: tocá "Revisar")` : `Enviado a ${r.sent} dispositivo${r.sent === 1 ? '' : 's'}: en unos segundos te llega.`, r.failed ? 'error' : 'ok'); })}><Send size={15} /> Enviarme uno ahora</Busy>
           <Busy busy={busy === 'off'} className="btn ghost" onClick={run('off', async () => { await disablePush(); toast('Ya no vas a recibir notificaciones en este dispositivo.'); })}><BellOff size={15} /> Desactivar</Busy>
         </>}
       </div>
     </section>
+    {state && state !== 'unsupported' && <Diagnose />}
   </>;
+}
+
+/** Diagnóstico de este dispositivo y lista de mis dispositivos con notificaciones. */
+function Diagnose(){
+  const toast = useToast();
+  const [checks, setChecks] = useState(null);
+  const [busy, setBusy] = useState('');
+  const mine = useApi('/push/mine');
+  const check = async () => { setBusy('check'); try { setChecks(await diagnosePush()); mine.reload(); } finally { setBusy(''); } };
+  useEffect(() => { check(); }, []);
+  async function repair(){
+    setBusy('fix');
+    try { await enablePush({ fresh: true }); toast('Listo: este dispositivo quedó suscrito de nuevo. Probá con "Enviarme uno ahora".'); }
+    catch (e) { toast(e.message, 'error'); }
+    finally { setBusy(''); check(); }
+  }
+  const bad = checks?.some(c => !c.ok);
+  return <section className="panel push-diag">
+    <header><span className="push-icon sm"><Stethoscope size={21} /></span><div className="grow"><h3>¿No te llegan? Revisá este dispositivo</h3><p className="muted">Se revisa cada paso. Si algo está mal, tocá <b>Reparar</b>.</p></div>
+      <div className="push-actions"><Busy busy={busy === 'check'} className="btn" onClick={check}><Stethoscope size={15} /> Revisar</Busy><Busy busy={busy === 'fix'} className={`btn ${bad ? 'primary' : ''}`} onClick={repair}><Wrench size={15} /> Reparar</Busy></div></header>
+    {checks && <ul className="diag-list">{checks.map(c => <li key={c.label} className={c.ok ? 'ok' : 'bad'}>{c.ok ? <CheckCircle2 size={17} /> : <XCircle size={17} />}<span><b>{c.label}</b>{!c.ok && c.detail && <small>{c.detail}</small>}</span></li>)}</ul>}
+    {checks && !bad && <p className="muted small">Todo bien en este dispositivo. Si igual no ves la notificación, revisá en los <b>ajustes del teléfono</b> que Chrome (o la app SION Music) tenga las notificaciones permitidas y que no esté activo el modo "No molestar" o el ahorro de batería extremo.</p>}
+    {mine.data?.items.length > 0 && <>
+      <h4>Tus dispositivos con notificaciones ({mine.data.items.length})</h4>
+      <ul className="diag-devs">{mine.data.items.map(d => <li key={d.id}>{/Android|iPhone|iPad/.test(d.device || '') ? <Smartphone size={16} /> : <Monitor size={16} />}<span><b>{d.device || 'Dispositivo'}</b><small>{d.last_shown_at ? `Última notificación recibida: ${new Date(d.last_shown_at).toLocaleString('es-PY', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : d.last_error ? `Error: ${d.last_error}` : 'Todavía no confirmó ninguna'}</small></span></li>)}</ul>
+    </>}
+  </section>;
 }

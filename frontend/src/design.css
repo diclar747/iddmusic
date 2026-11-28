@@ -336,3 +336,15 @@ input,select,textarea,button{font-family:inherit}
   .pt-row{flex-wrap:wrap}
 }
 .notif-ico{width:34px;height:34px;border-radius:9px;flex:none;object-fit:cover}
+
+/* ---------- Diagnóstico de notificaciones (Versículo del día) ---------- */
+.push-diag header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.push-diag h3{margin:0 0 3px}.push-diag header p{margin:0}
+.push-diag h4{margin:18px 0 8px;font-size:14px}
+.diag-list,.diag-devs{list-style:none;margin:14px 0 6px;padding:0;display:grid;gap:7px}
+.diag-list li,.diag-devs li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:var(--surface-2)}
+.diag-list li span,.diag-devs li span{display:grid;gap:2px}
+.diag-list li small,.diag-devs li small{color:var(--muted)}
+.diag-list li.ok svg{color:#15803d;flex:none}.diag-list li.bad svg{color:#b91c1c;flex:none}
+.diag-list li.bad{background:#fde8e8}:root[data-mode=dark] .diag-list li.bad{background:#3a1515}
+.diag-devs li svg{flex:none;margin-top:2px;color:var(--navy)}

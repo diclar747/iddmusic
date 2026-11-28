@@ -28,10 +28,17 @@ r.post('/subscribe', async (req, res) => {
   const endpoint = String(s.endpoint || ''), p256dh = String(s.keys?.p256dh || ''), authKey = String(s.keys?.auth || '');
   if (!okEndpoint(endpoint) || !p256dh || !authKey || p256dh.length > 200 || authKey.length > 100) throw bad('Suscripción inválida');
   const ua = String(req.headers['user-agent'] || '').slice(0, 300);
-  await db.query(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, user_agent, device) VALUES($1,$2,$3,$4,$5,$6)
-    ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, user_agent=EXCLUDED.user_agent, device=EXCLUDED.device, failures=0, last_error=NULL`,
-    [req.user.id, endpoint, p256dh, authKey, ua, deviceLabel(ua)]);
+  const q = await db.query(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, user_agent, device) VALUES($1,$2,$3,$4,$5,$6)
+    ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, user_agent=EXCLUDED.user_agent, device=EXCLUDED.device, failures=0, last_error=NULL
+    RETURNING (xmax = 0) AS created`, [req.user.id, endpoint, p256dh, authKey, ua, deviceLabel(ua)]);
+  if (q.rows[0]?.created) console.log(`Notificaciones push: ${req.user.fullName || req.user.email} las activó en ${deviceLabel(ua)} (${new URL(endpoint).host}).`);
   res.json({ ok: true });
+});
+
+/** Mis dispositivos suscritos (para el diagnóstico de la pantalla "Versículo del día"). */
+r.get('/mine', async (req, res) => {
+  const rows = (await db.query('SELECT id, endpoint, device, created_at, last_sent_at, last_shown_at, last_error FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at DESC', [req.user.id])).rows;
+  res.json({ items: rows });
 });
 
 /** Deja de recibir en este navegador. */
@@ -51,7 +58,9 @@ r.get('/today', async (req, res) => {
 r.post('/test', rateLimit({ windowMs: 10 * 60 * 1000, limit: 5, keyGenerator: req => req.user.id, standardHeaders: false, legacyHeaders: false, message: { error: 'Ya enviamos varias pruebas. Esperá unos minutos.' } }), async (req, res) => {
   const c = await sendDaily({ audience: { type: 'user', id: req.user.id }, createdBy: req.user.id, kind: 'test' });
   if (!c.devices) throw bad('Este usuario no tiene notificaciones activadas en ningún dispositivo.');
-  res.json(await c.done);
+  const r2 = await c.done;
+  console.log(`Notificaciones push: prueba de ${req.user.fullName || req.user.email}: ${r2.sent} enviadas, ${r2.failed} con error, de ${r2.devices} dispositivos.`);
+  res.json(r2);
 });
 
 /* =====================================================================
@@ -101,7 +110,9 @@ admin.post('/subscriptions/:id/test', async (req, res) => {
     ? await sendDaily({ audience, createdBy: req.user.id, kind: 'test' })
     : await createCampaign({ kind: 'test', title: 'Prueba de SION Music', body: 'Si ves este mensaje, las notificaciones llegan bien a este dispositivo. ✅', url: '/#/', audience, createdBy: req.user.id });
   if (!c.devices) throw new HttpError(404, 'Ese dispositivo ya no está en la lista');
-  res.json(await c.done);
+  const r2 = await c.done;
+  console.log(`Notificaciones push: prueba al dispositivo ${req.params.id}: ${r2.sent ? 'enviada' : 'falló'}.`);
+  res.json(r2);
 });
 
 /** Cuántos dispositivos recibirían una campaña. ?type=all|church|user&id= */
@@ -177,6 +188,7 @@ admin.delete('/campaigns/:id', async (req, res) => {
 admin.post('/daily-now', async (req, res) => {
   const c = await sendDaily({ createdBy: req.user.id });
   if (!c.devices) throw bad('Todavía no hay dispositivos suscritos');
+  c.done.then(r2 => console.log(`Versículo del día (envío manual): ${r2.sent} enviados y ${r2.failed} con error, de ${r2.devices} dispositivos.`)).catch(() => {});
   res.json({ id: c.id, devices: c.devices });
 });
 

@@ -168,8 +168,12 @@ export async function ackDelivery(token, ev){
       status = CASE WHEN $2 = 'clicked' THEN 'clicked' WHEN status = 'clicked' THEN status ELSE 'shown' END,
       shown_at = coalesce(shown_at, now()),
       clicked_at = CASE WHEN $2 = 'clicked' THEN coalesce(clicked_at, now()) ELSE clicked_at END
-    WHERE token = $1 RETURNING subscription_id`, [token, ev === 'clicked' ? 'clicked' : 'shown']);
-  if (q.rows[0]?.subscription_id) await db.query('UPDATE push_subscriptions SET last_shown_at = now() WHERE id=$1', [q.rows[0].subscription_id]);
+    WHERE token = $1 RETURNING subscription_id, campaign_id`, [token, ev === 'clicked' ? 'clicked' : 'shown']);
+  const sid = q.rows[0]?.subscription_id;
+  if (sid) {
+    const s2 = (await db.query('UPDATE push_subscriptions s SET last_shown_at = now() FROM users u WHERE s.id=$1 AND u.id = s.user_id RETURNING s.device, u.full_name', [sid])).rows[0];
+    if (s2) console.log(`Notificaciones push: ${ev === 'clicked' ? 'abierta' : 'llegó'} en ${s2.device || 'un dispositivo'} de ${s2.full_name} (envío ${q.rows[0].campaign_id}).`);
+  }
   return q.rowCount > 0;
 }
 
@@ -189,6 +193,8 @@ export async function sendDaily({ audience = { type: 'all' }, createdBy = null, 
 export function startDailyPush(){
   // Envíos que quedaron a medias porque el servidor se reinició: se cierran para que no queden "Enviando…" para siempre.
   (async () => {
+    const sum = (await db.query("SELECT coalesce(device, 'sin identificar') device, count(*)::int n FROM push_subscriptions GROUP BY 1 ORDER BY 2 DESC")).rows;
+    console.log(`Notificaciones push: ${sum.reduce((a, x) => a + x.n, 0)} dispositivos suscritos${sum.length ? ' (' + sum.map(x => `${x.n} ${x.device}`).join(', ') + ')' : ''}.`);
     const open = (await db.query('UPDATE push_campaigns SET finished_at = now() WHERE started_at IS NOT NULL AND finished_at IS NULL RETURNING id')).rows.map(r => r.id);
     if (open.length) await db.query("UPDATE push_deliveries SET status='failed', error='Se interrumpió el envío (el servidor se reinició). Podés reenviarla.' WHERE campaign_id = ANY($1) AND status='pending'", [open]);
   })().catch(e => console.error('Notificaciones push:', e.message));
