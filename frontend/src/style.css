@@ -438,3 +438,5 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .mus.immersive .mus-top .mus-bar,.mus.immersive .mus-top .mus-setlist{position:static}
 .mus.immersive .mus-body{padding-top:14px}
 .mus-hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:31;background:#000c;color:#fff;padding:9px 16px;border-radius:99px;font-size:14px;pointer-events:none;animation:slidein .3s ease;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+.live-group{background:#1a2433;color:#fff;border:1px solid #3ecf8e66;border-radius:7px;padding:2px 6px;font:inherit;font-size:12.5px;font-weight:700}
+.live-mus b.plain{color:#e6ecf4}

@@ -15,6 +15,13 @@ const sessions = new Map(); // groupId -> { setlist, pos, by, updatedAt, owner, 
 const LIVE_TTL = 150 * 1000;
 const session = gid => { if (!sessions.has(gid)) sessions.set(gid, { setlist: null, pos: null, by: '', updatedAt: 0, owner: '', ownerAt: 0, clients: new Set() }); return sessions.get(gid); };
 const isActive = (s, now = Date.now()) => !!s?.setlist && now - s.updatedAt < LIVE_TTL;
+// Registro del flujo (Registros del sitio): repertorio, cambio de canción, qué pantalla manda y músicos conectados.
+// Los latidos y los cambios de sección no se registran para no llenar el registro.
+const groupNames = new Map();
+async function gname(gid){ if (!groupNames.has(gid)) { const q = await db.query('SELECT name FROM groups WHERE id=$1', [gid]).catch(() => null); groupNames.set(gid, q?.rows[0]?.name || gid.slice(0, 8)); } return groupNames.get(gid); }
+const screen = from => from ? `pantalla ${from.slice(0, 5)}` : 'pantalla con versión anterior (sin recargar)';
+const ignoredLog = new Map();
+async function log(gid, msg){ console.log(`[en vivo] ${await gname(gid)}: ${msg}`); }
 const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 const broadcast = (s, event, data) => s.clients.forEach(res => send(res, event, data));
 
@@ -45,7 +52,12 @@ r.put('/:gid', async (req, res) => {
   const from = typeof req.body?.from === 'string' ? req.body.from.slice(0, 40) : '';
   const now = Date.now();
   const other = from && s.owner && s.owner !== from && now - s.ownerAt < LIVE_TTL;
-  if (other && !take) return res.json({ ok: true, owner: false, by: s.by, listeners: s.clients.size });
+  if (other && !take) {
+    const k = gid + from;
+    if (Date.now() - (ignoredLog.get(k) || 0) > 60000) { ignoredLog.set(k, Date.now()); log(gid, `se ignora ${screen(from)} de ${req.user.fullName || req.user.email}: otra pantalla (${screen(s.owner)}) está proyectando`); }
+    return res.json({ ok: true, owner: false, by: s.by, listeners: s.clients.size });
+  }
+  const prevPos = s.pos, prevOwner = s.owner;
   if (setlist !== undefined) {
     if (setlist && (!Array.isArray(setlist.songs) || setlist.songs.length > 60)) throw bad('Repertorio inválido');
     s.setlist = setlist; broadcast(s, 'setlist', setlist);
@@ -53,6 +65,13 @@ r.put('/:gid', async (req, res) => {
   s.by = req.user.fullName || req.user.email || ''; s.updatedAt = now;
   if (from) { s.owner = from; s.ownerAt = now; }
   if (pos !== undefined) { s.pos = { ...pos, by: s.by }; broadcast(s, 'pos', s.pos); }
+  const who = `${s.by} (${screen(from)})`;
+  if (from && prevOwner && prevOwner !== from) log(gid, `ahora manda ${who}`);
+  if (setlist !== undefined) log(gid, `repertorio de ${who}: ${setlist?.songs?.length || 0} canciones${setlist?.title ? ` · ${setlist.title}` : ''}${setlist?.songs?.length ? ` (${setlist.songs.map(x => x.title).join(', ').slice(0, 200)})` : ''} · ${s.clients.size} músicos conectados`);
+  if (pos !== undefined && (!prevPos || prevPos.what !== pos.what || (prevPos.songId ?? prevPos.song) !== (pos.songId ?? pos.song))) {
+    const t = s.setlist?.songs?.find(x => x.id === pos.songId)?.title || s.setlist?.songs?.[pos.song]?.title || `canción ${(pos.song ?? 0) + 1}`;
+    log(gid, `${who} → ${pos.what === 'cancion' ? t : pos.what} · ${s.clients.size} músicos conectados`);
+  }
   // needSetlist: el servidor no tiene el repertorio (se reinició); el presentador lo vuelve a mandar.
   res.json({ ok: true, owner: true, listeners: s.clients.size, needSetlist: !s.setlist });
 });
@@ -75,11 +94,12 @@ r.get('/:gid/stream', async (req, res) => {
   res.flushHeaders();
   const s = session(gid);
   s.clients.add(res);
+  log(gid, `músico conectado: ${req.user.fullName || req.user.email} (${s.clients.size} en total)`);
   send(res, 'hello', { listeners: s.clients.size });
   if (s.setlist) send(res, 'setlist', s.setlist);
   if (s.pos) send(res, 'pos', s.pos);
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
-  req.on('close', () => { clearInterval(ping); s.clients.delete(res); });
+  req.on('close', () => { clearInterval(ping); s.clients.delete(res); log(gid, `músico desconectado: ${req.user.fullName || req.user.email} (${s.clients.size} en total)`); });
 });
 
 export default r;

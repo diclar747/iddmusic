@@ -10,7 +10,7 @@ import BiblePanel from '../components/BiblePanel.jsx';
 import OutputPanel, { useCast } from '../components/OutputPanel.jsx';
 import MediaPanel from '../components/MediaPanel.jsx';
 import { castSend, musicCast, isCastReceiver, listenAsReceiver } from '../lib/cast.js';
-import { publishLive } from '../lib/live.js';
+import { publishLive, groupLiveList } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import { lyricSlides, parseChart, serializeChart, keyDistance, flatKey, transposeChord, transposeSections } from '../lib/chart.js';
 import { THEMES, FONTS, DEFAULT_SETTINGS, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
@@ -186,7 +186,13 @@ export default function Presenter({ kind, id, query }){
   // Grupo cuyos músicos reciben la proyección: el del culto/canción; en proyección libre se puede elegir.
   const [musGroup, setMusGroup] = useState(() => { try { return localStorage.getItem('idd_live_group') || null; } catch { return null; } });
   const pickMusGroup = g => { setMusGroup(g); try { localStorage.setItem('idd_live_group', g); } catch { /* */ } };
-  const liveGroup = (kind === 'free' && musGroup && groups.some(g => g.id === musGroup) ? musGroup : null) || groupId || groups[0]?.id || null;
+  // En proyección libre, si no se eligió grupo, va al grupo donde hay músicos conectados (no al primero de la lista).
+  const [musHint, setMusHint] = useState(null);
+  useEffect(() => {
+    if (kind !== 'free') return;
+    groupLiveList().then(d => { const best = (d.items || []).filter(x => x.listeners > 0).sort((a, b) => b.listeners - a.listeners)[0]; if (best) setMusHint(best.group_id); }).catch(() => {});
+  }, [kind]);
+  const liveGroup = (kind === 'free' && musGroup && groups.some(g => g.id === musGroup) ? musGroup : null) || (kind === 'free' && musHint) || groupId || groups[0]?.id || null;
   const [liveInfo, setLiveInfo] = useState(null);   // { owner, by, listeners } según la última respuesta del servidor
   const liveReply = r => { if (r) setLiveInfo({ owner: r.owner !== false, by: r.by || '', listeners: r.listeners ?? 0 }); return r; };
   const firstPub = useRef({ pos: true, setlist: true });
@@ -339,7 +345,10 @@ export default function Presenter({ kind, id, query }){
       </aside>
       <main className="present-main">
         <div className={`live-tag ${live.what}`}><Radio size={13} /> En el proyector: <b>{liveLabel}</b>{cast.status === 'connected' && <span className="muted"> · transmitiendo a TV</span>}
-          {liveInfo && liveInfo.owner && <span className="muted live-mus" title="Tablets y teléfonos de los músicos que siguen esta proyección"> · Músicos ({groups.find(g => g.id === liveGroup)?.name || 'grupo'}): <b>{liveInfo.listeners}</b> {liveInfo.listeners === 1 ? 'conectado' : 'conectados'}</span>}</div>
+          <span className="muted live-mus" title="Tablets y teléfonos de los músicos que siguen esta proyección"> · Músicos:{' '}
+            {kind === 'free' && groups.length > 1 ? <select className="live-group" value={liveGroup || ''} onChange={e => pickMusGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+              : <b className="plain">{groups.find(g => g.id === liveGroup)?.name || 'grupo'}</b>}
+            {liveInfo?.owner && <> · <b>{liveInfo.listeners}</b> {liveInfo.listeners === 1 ? 'conectado' : 'conectados'}</>}</span></div>
         {liveInfo && !liveInfo.owner && <div className="live-warn">Otra pantalla de Proyectar{liveInfo.by ? ` (${liveInfo.by})` : ''} está mandando la letra a los músicos de este grupo.
           <button className="btn gold sm" onClick={takeLive}>Que los músicos sigan esta pantalla</button></div>}
         <div className="stage-frame" ref={stageRef} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); go(e.clientX - r.left > r.width / 3 ? 1 : -1); }}>
