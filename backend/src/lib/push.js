@@ -1,6 +1,8 @@
-// Notificaciones push: versículo del día a las 6:00 (hora de Paraguay) para cada persona suscrita.
+// Notificaciones push: versículo del día a las 6:00 (hora de Paraguay) y campañas desde el Panel de SION.
 // - Claves VAPID: las de VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY o, si no están, generadas una vez y guardadas en la base.
-// - Cada persona recibe 2 versículos distintos según su usuario y el día (no todos reciben los mismos).
+// - Cada envío queda registrado por dispositivo (push_deliveries). El teléfono confirma cuando muestra la
+//   notificación y cuando la tocan (POST /api/push/ack), así el panel sabe si llegó de verdad.
+// - Versículo del día: cada persona recibe 2 versículos distintos según su usuario y el día.
 import crypto from 'crypto';
 import webpush from 'web-push';
 import db from '../db.js';
@@ -9,7 +11,7 @@ import { getChapter } from '../routes/bible.js';
 import { parseReference, formatReference } from '../../../frontend/src/lib/bible.js';
 
 export const TZ = process.env.PUSH_TZ || 'America/Asuncion';
-const HOUR = Math.min(23, Math.max(0, Number(process.env.PUSH_HOUR ?? 6)));
+export const HOUR = Math.min(23, Math.max(0, Number(process.env.PUSH_HOUR ?? 6)));
 const VERSION = 'RV1960';
 let publicKey = null;
 
@@ -25,6 +27,15 @@ export async function initPush(){
   publicKey = pub;
 }
 export const getPublicKey = () => publicKey;
+
+/** "Android · Chrome", "iPhone · Safari", "Windows · Edge"… a partir del navegador. */
+export function deviceLabel(ua = ''){
+  const os = /iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /windows/i.test(ua) ? 'Windows'
+    : /mac os/i.test(ua) ? 'Mac' : /cros/i.test(ua) ? 'Chromebook' : /linux/i.test(ua) ? 'Linux' : 'Otro';
+  const br = /samsungbrowser/i.test(ua) ? 'Samsung Internet' : /edg\//i.test(ua) ? 'Edge' : /opr\//i.test(ua) ? 'Opera' : /firefox|fxios/i.test(ua) ? 'Firefox'
+    : /crios|chrome/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Navegador';
+  return `${os} · ${br}`;
+}
 
 /** Fecha y hora actuales en Paraguay: { date: '2026-11-27', hour: 6, day: número de día } */
 export function localNow(d = new Date()){
@@ -67,65 +78,138 @@ export async function versesFor(userId, day){
 }
 
 const cut = (t, n) => t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t;
+const verseBody = verses => verses.map(v => `«${cut(v.text, 170)}» ${v.reference}`).join('\n\n');
 
-/** Contenido de la notificación con los versículos. */
-export function buildPayload(verses){
-  return JSON.stringify({
-    title: 'Versículo del día para vos',
-    body: verses.map(v => `«${cut(v.text, 170)}» ${v.reference}`).join('\n\n'),
-    url: '/#/versiculo',
-    tag: 'versiculo-' + localNow().date
-  });
-}
+/* ---------- Envío ---------- */
+
+const ERRORS = { 400: 'Pedido rechazado por el servicio de notificaciones', 401: 'Claves no válidas para este dispositivo', 403: 'Claves no válidas para este dispositivo',
+  404: 'El dispositivo ya no está suscrito (se quitó de la lista)', 410: 'El dispositivo ya no está suscrito (se quitó de la lista)', 413: 'Mensaje demasiado largo', 429: 'Demasiados envíos seguidos' };
 
 /** Envía a una suscripción. Si el navegador ya no existe (404/410) la borra. */
 async function sendOne(sub, payload){
   try {
-    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 6 * 3600, urgency: 'normal' });
-    await db.query('UPDATE push_subscriptions SET last_sent_at=now(), failures=0 WHERE id=$1', [sub.id]);
-    return true;
+    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 12 * 3600, urgency: 'high', timeout: 15000 });
+    await db.query('UPDATE push_subscriptions SET last_sent_at=now(), failures=0, last_error=NULL WHERE id=$1', [sub.id]);
+    return { ok: true };
   } catch (e) {
-    if (e.statusCode === 404 || e.statusCode === 410) await db.query('DELETE FROM push_subscriptions WHERE id=$1', [sub.id]);
-    else await db.query('UPDATE push_subscriptions SET failures=failures+1 WHERE id=$1', [sub.id]);
-    if (e.statusCode !== 404 && e.statusCode !== 410) console.warn('Push: no se pudo enviar', e.statusCode || '', (e.body || e.message || '').toString().slice(0, 160));
-    return false;
+    const code = e.statusCode || 0;
+    const error = ERRORS[code] || (code ? `Error ${code} del servicio de notificaciones` : `Sin conexión con el servicio de notificaciones (${e.code || e.message})`);
+    if (code === 404 || code === 410) await db.query('DELETE FROM push_subscriptions WHERE id=$1', [sub.id]);
+    else await db.query('UPDATE push_subscriptions SET failures=failures+1, last_error=$2 WHERE id=$1', [sub.id, error]);
+    if (code !== 404 && code !== 410) console.warn('Push: no se pudo enviar', code, String(e.body || e.message || '').slice(0, 160));
+    return { ok: false, code, error };
   }
 }
 
-/** Envía el versículo del día a los usuarios indicados (o a todos los suscritos). */
-export async function sendDaily({ userId } = {}){
-  const subs = (await db.query(`SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth
-    FROM push_subscriptions s JOIN users u ON u.id = s.user_id
-    LEFT JOIN churches c ON c.id = u.church_id
-    WHERE u.status = 'active' AND s.failures < 20 ${userId ? 'AND s.user_id = $1' : `AND (c.id IS NULL OR c.status = 'active')`}
-    ORDER BY s.user_id`, userId ? [userId] : [])).rows;
-  const byUser = new Map();
-  for (const s of subs) (byUser.get(s.user_id) || byUser.set(s.user_id, []).get(s.user_id)).push(s);
-  const day = localNow().day;
-  let sent = 0, people = 0;
-  for (const [uid, list] of byUser) {
-    const verses = await versesFor(uid, day);
-    if (!verses.length) continue;
-    const payload = buildPayload(verses);
-    const ok = await Promise.all(list.map(s => sendOne(s, payload)));
-    sent += ok.filter(Boolean).length; if (ok.some(Boolean)) people++;
+/** Dispositivos de un público: { type: 'all' | 'church' | 'user' | 'subscription', id } */
+export async function audienceSubs(aud = { type: 'all' }){
+  const where = ["u.status = 'active'"], params = [];
+  if (aud.type === 'subscription') { params.push(aud.id); where.push(`s.id = $${params.length}`); }
+  else {
+    where.push('s.failures < 20');
+    if (aud.type === 'user') { params.push(aud.id); where.push(`s.user_id = $${params.length}`); }
+    else {
+      where.push("(c.id IS NULL OR c.status = 'active')");
+      if (aud.type === 'church') { params.push(aud.id); where.push(`u.church_id = $${params.length}`); }
+    }
   }
-  return { people, sent, devices: subs.length };
+  return (await db.query(`SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
+    JOIN users u ON u.id = s.user_id LEFT JOIN churches c ON c.id = u.church_id
+    WHERE ${where.join(' AND ')} ORDER BY s.user_id, s.id`, params)).rows;
 }
 
-/** Programa el envío diario: revisa cada minuto y envía una sola vez por día (aunque el servidor se reinicie). */
+/**
+ * Crea la campaña y la envía en segundo plano. Devuelve { id, devices } apenas la registra.
+ * payloadFor(sub) → { title, body, url, tag } (para personalizar por usuario, como el versículo del día).
+ */
+export async function createCampaign({ kind = 'campaign', title, body = '', url = '/#/', audience = { type: 'all' }, createdBy = null, scheduledAt = null, payloadFor = null }){
+  const subs = await audienceSubs(audience);
+  if (!scheduledAt && !subs.length) return { id: null, devices: 0, done: Promise.resolve({ id: null, devices: 0, sent: 0, failed: 0 }) };
+  const c = (await db.query(`INSERT INTO push_campaigns(kind, title, body, url, audience, created_by, scheduled_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [kind, title, body, url, JSON.stringify(audience), createdBy, scheduledAt])).rows[0];
+  if (scheduledAt) return { id: c.id, devices: subs.length, scheduled: true };
+  const done = runCampaign(c.id, subs, payloadFor);
+  done.catch(e => console.error('Campaña push', c.id, e.message));
+  return { id: c.id, devices: subs.length, done };
+}
+
+/** Envía una campaña ya creada a esos dispositivos (8 a la vez). */
+async function runCampaign(id, subs, payloadFor){
+  await db.query('UPDATE push_campaigns SET started_at = now() WHERE id=$1', [id]);
+  const camp = (await db.query('SELECT title, body, url FROM push_campaigns WHERE id=$1', [id])).rows[0];
+  const perUser = new Map();
+  let sent = 0, failed = 0, i = 0;
+  const work = async () => {
+    while (i < subs.length) {
+      const sub = subs[i++];
+      try {
+        let p = { title: camp.title, body: camp.body, url: camp.url, tag: 'sion-' + id };
+        if (payloadFor) {
+          if (!perUser.has(sub.user_id)) perUser.set(sub.user_id, payloadFor(sub));
+          p = await perUser.get(sub.user_id);
+          if (!p) continue;
+        }
+        const token = crypto.randomBytes(12).toString('base64url');
+        const d = (await db.query('INSERT INTO push_deliveries(campaign_id, subscription_id, user_id, token) VALUES($1,$2,$3,$4) RETURNING id', [id, sub.id, sub.user_id, token])).rows[0];
+        const r = await sendOne(sub, JSON.stringify({ ...p, ack: token }));
+        await db.query('UPDATE push_deliveries SET status=$2, error=$3, sent_at=now() WHERE id=$1', [d.id, r.ok ? 'sent' : 'failed', r.ok ? null : r.error]);
+        r.ok ? sent++ : failed++;
+      } catch (e) { failed++; console.error('Push campaña', id, e.message); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, subs.length || 1) }, work));
+  await db.query('UPDATE push_campaigns SET finished_at = now() WHERE id=$1', [id]);
+  return { id, devices: subs.length, sent, failed };
+}
+
+/** El teléfono avisa que mostró la notificación o que la tocaron. */
+export async function ackDelivery(token, ev){
+  const q = await db.query(`UPDATE push_deliveries SET
+      status = CASE WHEN $2 = 'clicked' THEN 'clicked' WHEN status = 'clicked' THEN status ELSE 'shown' END,
+      shown_at = coalesce(shown_at, now()),
+      clicked_at = CASE WHEN $2 = 'clicked' THEN coalesce(clicked_at, now()) ELSE clicked_at END
+    WHERE token = $1 RETURNING subscription_id`, [token, ev === 'clicked' ? 'clicked' : 'shown']);
+  if (q.rows[0]?.subscription_id) await db.query('UPDATE push_subscriptions SET last_shown_at = now() WHERE id=$1', [q.rows[0].subscription_id]);
+  return q.rowCount > 0;
+}
+
+/** Versículo del día para un público (todos, una iglesia, un usuario o un dispositivo). */
+export async function sendDaily({ audience = { type: 'all' }, createdBy = null, kind = 'daily' } = {}){
+  const day = localNow().day, tag = 'versiculo-' + localNow().date;
+  return createCampaign({
+    kind, title: 'Versículo del día para vos', body: '2 versículos distintos para cada persona', url: '/#/versiculo', audience, createdBy,
+    payloadFor: async sub => {
+      const verses = await versesFor(sub.user_id, day);
+      return verses.length ? { title: 'Versículo del día para vos', body: verseBody(verses), url: '/#/versiculo', tag } : null;
+    }
+  });
+}
+
+/** Revisa cada minuto: versículo del día a las 6:00 (una sola vez por día) y campañas programadas que ya tocan. */
 export function startDailyPush(){
+  // Envíos que quedaron a medias porque el servidor se reinició: se cierran para que no queden "Enviando…" para siempre.
+  (async () => {
+    const open = (await db.query('UPDATE push_campaigns SET finished_at = now() WHERE started_at IS NOT NULL AND finished_at IS NULL RETURNING id')).rows.map(r => r.id);
+    if (open.length) await db.query("UPDATE push_deliveries SET status='failed', error='Se interrumpió el envío (el servidor se reinició). Podés reenviarla.' WHERE campaign_id = ANY($1) AND status='pending'", [open]);
+  })().catch(e => console.error('Notificaciones push:', e.message));
   const tick = async () => {
+    // Campañas programadas
+    const due = (await db.query(`UPDATE push_campaigns SET started_at = now() WHERE id IN (
+        SELECT id FROM push_campaigns WHERE scheduled_at IS NOT NULL AND started_at IS NULL AND scheduled_at <= now() ORDER BY scheduled_at LIMIT 5)
+      RETURNING id, audience`)).rows;
+    for (const c of due) runCampaign(c.id, await audienceSubs(c.audience)).then(r => console.log(`Campaña push ${c.id}: ${r.sent} enviadas, ${r.failed} con error.`)).catch(e => console.error('Campaña push', c.id, e.message));
+
     const now = localNow();
     if (now.hour < HOUR || now.hour >= HOUR + 5) return; // si el servidor estuvo apagado a las 6, envía apenas vuelve (hasta las 11)
     const claim = await db.query(`INSERT INTO app_settings(key, value) VALUES('push_daily_sent', $1)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE app_settings.value <> EXCLUDED.value RETURNING key`, [now.date]);
     if (!claim.rowCount) return;
     const r = await sendDaily();
-    console.log(`Versículo del día (${now.date}): enviado a ${r.people} personas (${r.sent} de ${r.devices} dispositivos).`);
+    const res = await r.done;
+    console.log(`Versículo del día (${now.date}): ${res.sent} enviados y ${res.failed} con error, de ${res.devices} dispositivos.`);
   };
-  setInterval(() => tick().catch(e => console.error('Versículo del día:', e.message)), 60000).unref();
-  setTimeout(() => tick().catch(e => console.error('Versículo del día:', e.message)), 15000).unref();
+  setInterval(() => tick().catch(e => console.error('Notificaciones push:', e.message)), 60000).unref();
+  setTimeout(() => tick().catch(e => console.error('Notificaciones push:', e.message)), 15000).unref();
   // Deja guardados en la base los capítulos de la lista (así a las 6 no depende del servicio de la Biblia).
   setTimeout(async () => {
     for (const ref of DAILY_VERSES) {

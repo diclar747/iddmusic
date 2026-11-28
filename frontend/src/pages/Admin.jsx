@@ -6,6 +6,8 @@ import { BrandMark } from '../components/Brand.jsx';
 import { waLink, fmtPhone } from '../lib/whatsapp.js';
 import { APP_NAME } from '../lib/brand.js';
 import { ask, askText } from '../lib/dialog.jsx';
+import PushAdmin from './PushAdmin.jsx';
+import { BellRing } from 'lucide-react';
 
 const PLANS = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -22,7 +24,13 @@ function statusOf(c){
 const accessText = (church, a) => `¡Bienvenidos a ${APP_NAME}! 🎵\n\nIglesia: ${church}\nIngresá en: ${location.origin}/#/\nUsuario: ${a.email}\nContraseña: ${a.password}\n\nDespués podés cambiarla en "Mi perfil". Desde "Mi iglesia" cargás el logo, los colores y los datos de la iglesia.`;
 
 /** Panel del administrador de SION Music: todas las iglesias, planes y accesos. */
-export default function Admin({ user }){
+/** Pestañas del Panel de SION. */
+const AdminNav = ({ section }) => <nav className="admin-nav">
+  <a href="#/admin" className={section !== 'push' ? 'on' : ''}><ChurchIcon size={16} /> Iglesias</a>
+  <a href="#/admin/push" className={section === 'push' ? 'on' : ''}><BellRing size={16} /> Notificaciones push</a>
+</nav>;
+
+export default function Admin({ user, section }){
   const toast = useToast();
   const { data, loading, error, reload } = useApi('/platform/churches');
   const [q, setQ] = useState('');
@@ -31,6 +39,13 @@ export default function Admin({ user }){
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   if (!user.roles?.includes('platform_admin')) return <div className="panel"><h2>Solo para el administrador de {APP_NAME}</h2></div>;
+  if (section === 'push') return <>
+    <AdminNav section={section} />
+    <header className="page-head">
+      <div><span className="eyebrow"><ShieldCheck size={12} /> Administración de {APP_NAME}</span><h1>Notificaciones push</h1><p className="muted">Quiénes las reciben, pruebas por dispositivo, campañas y el versículo del día. Mirá si llegaron de verdad a cada teléfono.</p></div>
+    </header>
+    <PushAdmin />
+  </>;
 
   async function patch(c, body, msg){
     try { await api(`/platform/churches/${c.id}`, { method: 'PATCH', body }); toast(msg); reload(); } catch (e) { toast(e.message, 'error'); }
@@ -45,6 +60,7 @@ export default function Admin({ user }){
   const active = all.filter(c => statusOf(c)[0] !== 'bad').length;
 
   return <>
+    <AdminNav section={section} />
     <header className="page-head">
       <div><span className="eyebrow"><ShieldCheck size={12} /> Administración de {APP_NAME}</span><h1>Iglesias</h1><p className="muted">Creá iglesias, activalas por 1, 3, 6 o 12 meses, desactivalas o eliminalas.</p></div>
       <button className="btn primary" onClick={() => setCreating(true)}><Plus size={16} /> Nueva iglesia</button>

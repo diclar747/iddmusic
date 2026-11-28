@@ -3,7 +3,6 @@ import React, { useEffect, useState } from 'react';
 import { BellRing, X, Sunrise } from 'lucide-react';
 import { pushState, enablePush, pushSnoozed, snoozePush } from '../lib/push.js';
 import { useToast } from '../ui.jsx';
-import { BrandMark } from './Brand.jsx';
 
 export default function PushPrompt(){
   const toast = useToast();
@@ -34,7 +33,7 @@ export default function PushPrompt(){
       <h2 id="push-ask-t">¿Querés recibir el <span>versículo del día</span>?</h2>
       <p>Todas las mañanas a las <b>6:00</b> te enviamos <b>2 versículos bíblicos</b> elegidos para vos, para empezar el día con la Palabra.</p>
       <div className="push-demo" aria-hidden="true">
-        <BrandMark size={34} />
+        <img src="/icons/icon-192.png" width="34" height="34" alt="" className="notif-ico" />
         <span><b>Tu versículo del día</b><small>«Todo lo puedo en Cristo que me fortalece.» Filipenses 4:13</small></span>
         <em><Sunrise size={13} /> 6:00</em>
       </div>

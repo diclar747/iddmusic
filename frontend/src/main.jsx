@@ -1,3 +1,4 @@
+import './lib/storage-shim.js';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Users, CalendarDays, Home as HomeIcon, Sparkles, LogOut, Library, UserCircle, MonitorPlay, Guitar, Menu, X, Church as ChurchIcon, KeyRound, ShieldCheck, Lock, Sunrise } from 'lucide-react';
@@ -102,7 +103,7 @@ function Page({ route, user }){
   if (a === 'events') return <EventView id={b} user={user} />;
   if (a === 'profile') return <Profile user={user} section={b} />;
   if (a === 'iglesia') return <Church />;
-  if (a === 'admin') return <Admin user={user} />;
+  if (a === 'admin') return <Admin user={user} section={b} />;
   if (a === 'versiculo') return <Verse />;
   return <div className="panel"><h2>Página no encontrada</h2><a href="#/">Volver al inicio</a></div>;
 }
