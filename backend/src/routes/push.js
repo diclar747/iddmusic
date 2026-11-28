@@ -18,15 +18,37 @@ r.post('/ack', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: fal
   res.json({ ok: true });
 });
 
-r.use(auth);
-
 const okEndpoint = e => /^https:\/\/[^\s]{10,}$/.test(e) && e.length < 1000;
-
-/** Guarda (o actualiza) la suscripción de este navegador para el usuario actual. */
-r.post('/subscribe', async (req, res) => {
-  const s = req.body?.subscription || {};
+const readSub = body => {
+  const s = body?.subscription || {};
   const endpoint = String(s.endpoint || ''), p256dh = String(s.keys?.p256dh || ''), authKey = String(s.keys?.auth || '');
   if (!okEndpoint(endpoint) || !p256dh || !authKey || p256dh.length > 200 || authKey.length > 100) throw bad('Suscripción inválida');
+  return { endpoint, p256dh, authKey };
+};
+
+/** Visitante de la página pública (sin cuenta): recibe el versículo del día y las campañas para todos.
+ *  Si ese dispositivo ya era de un usuario, sigue siendo de ese usuario. */
+const publicLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: false, legacyHeaders: false, message: { error: 'Demasiados intentos. Probá más tarde.' } });
+r.post('/public/subscribe', publicLimit, async (req, res) => {
+  const { endpoint, p256dh, authKey } = readSub(req.body);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+  const q = await db.query(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, user_agent, device) VALUES(NULL,$1,$2,$3,$4,$5)
+    ON CONFLICT (endpoint) DO UPDATE SET p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, user_agent=EXCLUDED.user_agent, device=EXCLUDED.device, failures=0, last_error=NULL
+    RETURNING (xmax = 0) AS created`, [endpoint, p256dh, authKey, ua, deviceLabel(ua)]);
+  if (q.rows[0]?.created) console.log(`Notificaciones push: un visitante las activó en ${deviceLabel(ua)} desde la página pública.`);
+  res.json({ ok: true });
+});
+r.post('/public/unsubscribe', publicLimit, async (req, res) => {
+  const endpoint = String(req.body?.endpoint || '');
+  if (endpoint) await db.query('DELETE FROM push_subscriptions WHERE endpoint=$1 AND user_id IS NULL', [endpoint]);
+  res.json({ ok: true });
+});
+
+r.use(auth);
+
+/** Guarda (o actualiza) la suscripción de este navegador para el usuario actual (también "adopta" la de visitante). */
+r.post('/subscribe', async (req, res) => {
+  const { endpoint, p256dh, authKey } = readSub(req.body);
   const ua = String(req.headers['user-agent'] || '').slice(0, 300);
   const q = await db.query(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, user_agent, device) VALUES($1,$2,$3,$4,$5,$6)
     ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, user_agent=EXCLUDED.user_agent, device=EXCLUDED.device, failures=0, last_error=NULL
@@ -78,8 +100,9 @@ const STATS = `count(d.id)::int total,
 /** Resumen: suscritos, iglesias, envío diario y entregas de los últimos 7 días. */
 admin.get('/overview', async (_req, res) => {
   const s = (await db.query(`SELECT count(*)::int devices, count(DISTINCT s.user_id)::int people, count(DISTINCT u.church_id)::int churches,
+      count(*) FILTER (WHERE s.user_id IS NULL)::int visitors,
       count(*) FILTER (WHERE s.created_at > now() - interval '7 days')::int new_week
-    FROM push_subscriptions s JOIN users u ON u.id = s.user_id`)).rows[0];
+    FROM push_subscriptions s LEFT JOIN users u ON u.id = s.user_id`)).rows[0];
   const users = (await db.query("SELECT count(*)::int n FROM users WHERE status = 'active'")).rows[0].n;
   const week = (await db.query(`SELECT ${STATS} FROM push_deliveries d JOIN push_campaigns c ON c.id = d.campaign_id WHERE c.created_at > now() - interval '7 days'`)).rows[0];
   const last = (await db.query("SELECT value FROM app_settings WHERE key='push_daily_sent'")).rows[0]?.value || null;
@@ -92,8 +115,8 @@ admin.get('/subscriptions', async (req, res) => {
   const rows = (await db.query(`SELECT s.id, s.device, s.user_agent, s.created_at, s.last_sent_at, s.last_shown_at, s.failures, s.last_error,
       u.id user_id, u.full_name, u.email, c.id church_id, c.name church_name,
       (SELECT d.status FROM push_deliveries d WHERE d.subscription_id = s.id ORDER BY d.id DESC LIMIT 1) last_status
-    FROM push_subscriptions s JOIN users u ON u.id = s.user_id LEFT JOIN churches c ON c.id = u.church_id
-    WHERE $1 = '' OR lower(u.full_name || ' ' || u.email || ' ' || coalesce(c.name, '') || ' ' || coalesce(s.device, '')) LIKE '%' || $1 || '%'
+    FROM push_subscriptions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN churches c ON c.id = u.church_id
+    WHERE $1 = '' OR lower(coalesce(u.full_name, 'visitante') || ' ' || coalesce(u.email, '') || ' ' || coalesce(c.name, 'página pública') || ' ' || coalesce(s.device, '')) LIKE '%' || $1 || '%'
     ORDER BY s.created_at DESC LIMIT 500`, [q])).rows;
   res.json({ items: rows.map(x => ({ ...x, device: x.device || deviceLabel(x.user_agent || ''), user_agent: undefined })) });
 });
@@ -115,10 +138,10 @@ admin.post('/subscriptions/:id/test', async (req, res) => {
   res.json(r2);
 });
 
-/** Cuántos dispositivos recibirían una campaña. ?type=all|church|user&id= */
+/** Cuántos dispositivos recibirían una campaña. ?type=all|church|user|visitors&id= */
 admin.get('/audience', async (req, res) => {
   const subs = await audienceSubs({ type: String(req.query.type || 'all'), id: req.query.id || null });
-  res.json({ devices: subs.length, people: new Set(subs.map(s => s.user_id)).size });
+  res.json({ devices: subs.length, people: new Set(subs.map(s => s.user_id || 'v' + s.id)).size });
 });
 
 /** Opciones para elegir el público: iglesias y personas con notificaciones activadas. */
@@ -153,9 +176,9 @@ admin.post('/campaigns', async (req, res) => {
   if (!title) throw bad('Escribí el título de la notificación');
   let url = String(b.url || '/#/').trim().slice(0, 300);
   if (!/^\/(#\/.*)?$/.test(url) && !/^\/[\w\-/#?=&.]*$/.test(url)) throw bad('El enlace debe ser una página del sistema (ej.: /#/agenda)');
-  const type = ['all', 'church', 'user'].includes(b.audience?.type) ? b.audience.type : 'all';
-  const audience = type === 'all' ? { type } : { type, id: String(b.audience.id || '') };
-  if (type !== 'all' && !audience.id) throw bad('Elegí a quién enviarla');
+  const type = ['all', 'church', 'user', 'visitors'].includes(b.audience?.type) ? b.audience.type : 'all';
+  const audience = type === 'all' || type === 'visitors' ? { type } : { type, id: String(b.audience.id || '') };
+  if ((type === 'church' || type === 'user') && !audience.id) throw bad('Elegí a quién enviarla');
   let scheduledAt = null;
   if (b.scheduled_at) {
     const d = new Date(b.scheduled_at);

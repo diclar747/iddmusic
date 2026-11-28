@@ -101,22 +101,26 @@ async function sendOne(sub, payload){
   }
 }
 
-/** Dispositivos de un público: { type: 'all' | 'church' | 'user' | 'subscription', id } */
+/** Dispositivos de un público: { type: 'all' | 'church' | 'user' | 'visitors' | 'subscription', id }
+ *  Los visitantes (suscritos desde la página pública, sin cuenta) tienen user_id vacío. */
 export async function audienceSubs(aud = { type: 'all' }){
-  const where = ["u.status = 'active'"], params = [];
-  if (aud.type === 'subscription') { params.push(aud.id); where.push(`s.id = $${params.length}`); }
+  const where = ["(u.id IS NULL OR u.status = 'active')"], params = [];
+  if (aud.type === 'subscription') { params.push(aud.id); where.push(`s.id = ${params.length}`); }
   else {
     where.push('s.failures < 20');
-    if (aud.type === 'user') { params.push(aud.id); where.push(`s.user_id = $${params.length}`); }
+    if (aud.type === 'user') { params.push(aud.id); where.push(`s.user_id = ${params.length}`); }
+    else if (aud.type === 'visitors') where.push('s.user_id IS NULL');
     else {
       where.push("(c.id IS NULL OR c.status = 'active')");
-      if (aud.type === 'church') { params.push(aud.id); where.push(`u.church_id = $${params.length}`); }
+      if (aud.type === 'church') { params.push(aud.id); where.push(`u.church_id = ${params.length}`); }
     }
   }
   return (await db.query(`SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
-    JOIN users u ON u.id = s.user_id LEFT JOIN churches c ON c.id = u.church_id
-    WHERE ${where.join(' AND ')} ORDER BY s.user_id, s.id`, params)).rows;
+    LEFT JOIN users u ON u.id = s.user_id LEFT JOIN churches c ON c.id = u.church_id
+    WHERE ${where.join(' AND ')} ORDER BY s.user_id NULLS LAST, s.id`, params)).rows;
 }
+/** Clave de "persona" para personalizar: el usuario o, si es visitante, el propio dispositivo. */
+const personKey = sub => sub.user_id || 'disp-' + sub.id;
 
 /**
  * Crea la campaña y la envía en segundo plano. Devuelve { id, devices } apenas la registra.
@@ -145,8 +149,8 @@ async function runCampaign(id, subs, payloadFor){
       try {
         let p = { title: camp.title, body: camp.body, url: camp.url, tag: 'sion-' + id };
         if (payloadFor) {
-          if (!perUser.has(sub.user_id)) perUser.set(sub.user_id, payloadFor(sub));
-          p = await perUser.get(sub.user_id);
+          if (!perUser.has(personKey(sub))) perUser.set(personKey(sub), payloadFor(sub));
+          p = await perUser.get(personKey(sub));
           if (!p) continue;
         }
         const token = crypto.randomBytes(12).toString('base64url');
@@ -171,7 +175,8 @@ export async function ackDelivery(token, ev){
     WHERE token = $1 RETURNING subscription_id, campaign_id`, [token, ev === 'clicked' ? 'clicked' : 'shown']);
   const sid = q.rows[0]?.subscription_id;
   if (sid) {
-    const s2 = (await db.query('UPDATE push_subscriptions s SET last_shown_at = now() FROM users u WHERE s.id=$1 AND u.id = s.user_id RETURNING s.device, u.full_name', [sid])).rows[0];
+    const s2 = (await db.query(`UPDATE push_subscriptions s SET last_shown_at = now() WHERE s.id=$1
+      RETURNING s.device, coalesce((SELECT full_name FROM users WHERE id = s.user_id), 'un visitante') full_name`, [sid])).rows[0];
     if (s2) console.log(`Notificaciones push: ${ev === 'clicked' ? 'abierta' : 'llegó'} en ${s2.device || 'un dispositivo'} de ${s2.full_name} (envío ${q.rows[0].campaign_id}).`);
   }
   return q.rowCount > 0;
@@ -183,8 +188,9 @@ export async function sendDaily({ audience = { type: 'all' }, createdBy = null, 
   return createCampaign({
     kind, title: 'Versículo del día para vos', body: '2 versículos distintos para cada persona', url: '/#/versiculo', audience, createdBy,
     payloadFor: async sub => {
-      const verses = await versesFor(sub.user_id, day);
-      return verses.length ? { title: 'Versículo del día para vos', body: verseBody(verses), url: '/#/versiculo', tag } : null;
+      const verses = await versesFor(personKey(sub), day);
+      // Los visitantes no tienen sesión: al tocarla abren la página pública.
+      return verses.length ? { title: 'Versículo del día para vos', body: verseBody(verses), url: sub.user_id ? '/#/versiculo' : '/inicio', tag } : null;
     }
   });
 }

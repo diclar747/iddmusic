@@ -1,7 +1,7 @@
 // Panel de SION → Notificaciones push: dispositivos suscritos, pruebas, campañas (ya o programadas) y entrega por dispositivo.
 import React, { useEffect, useMemo, useState } from 'react';
 import { BellRing, Send, Smartphone, Monitor, Tablet, Trash2, RefreshCw, Megaphone, CheckCircle2, XCircle, Clock, Eye, MousePointerClick, Users, Church as ChurchIcon,
-  CalendarClock, Sunrise, Search, Plus, Repeat, Info, BookOpen } from 'lucide-react';
+  CalendarClock, Sunrise, Search, Plus, Repeat, Info, BookOpen, Globe } from 'lucide-react';
 import { api } from '../api.js';
 import { useApi, Spinner, ErrorBox, Empty, Modal, Field, Busy, Tabs, useToast } from '../ui.jsx';
 import { ask } from '../lib/dialog.jsx';
@@ -54,7 +54,7 @@ export default function PushAdmin(){
   return <>
     <div className="admin-stats push-stats">
       <div><small><Smartphone size={13} /> Dispositivos suscritos</small><b>{o?.devices ?? '…'}</b>{o?.new_week > 0 && <em>+{o.new_week} esta semana</em>}</div>
-      <div><small><Users size={13} /> Personas</small><b>{o?.people ?? '…'}</b>{o && <em>de {o.users} usuarios activos</em>}</div>
+      <div><small><Users size={13} /> Personas con cuenta</small><b>{o?.people ?? '…'}</b>{o && <em>de {o.users} usuarios · {o.visitors} visitante{o.visitors === 1 ? '' : 's'}</em>}</div>
       <div><small><ChurchIcon size={13} /> Iglesias</small><b>{o?.churches ?? '…'}</b></div>
       <div><small><CheckCircle2 size={13} /> Llegaron (7 días)</small><b>{rate == null ? '—' : `${rate}%`}</b>{o?.week && <em>{o.week.shown} de {o.week.sent} enviadas</em>}</div>
       <div><small><Sunrise size={13} /> Versículo del día</small><b>{o ? `${o.daily.hour}:00` : '…'}</b>{o && <em>{o.daily.last_date === o.daily.today ? 'Hoy ya se envió' : o.daily.last_date ? `Último: ${o.daily.last_date.split('-').reverse().join('/')}` : 'Todavía no se envió'}</em>}</div>
@@ -86,12 +86,12 @@ function Devices({ state, onSent }){
     setBusy(s.id + kind);
     try {
       const r = await api(`/push/admin/subscriptions/${s.id}/test`, { method: 'POST', body: { kind } });
-      toast(r.sent ? `Enviada a ${s.full_name}. Esperando que el dispositivo confirme…` : 'No se pudo enviar: mirá el estado del dispositivo', r.sent ? 'ok' : 'error');
+      toast(r.sent ? `Enviada a ${s.full_name || 'el visitante'}. Esperando que el dispositivo confirme…` : 'No se pudo enviar: mirá el estado del dispositivo', r.sent ? 'ok' : 'error');
       reload(); onSent();
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(''); }
   }
   async function remove(s){
-    if (!(await ask(`¿Quitar el dispositivo ${s.device} de ${s.full_name}? Deja de recibir notificaciones hasta que las vuelva a activar.`, { ok: 'Quitar' }))) return;
+    if (!(await ask(`¿Quitar el dispositivo ${s.device} de ${s.full_name || 'un visitante'}? Deja de recibir notificaciones hasta que las vuelva a activar.`, { ok: 'Quitar' }))) return;
     try { await api(`/push/admin/subscriptions/${s.id}`, { method: 'DELETE' }); reload(); onSent(); } catch (e) { toast(e.message, 'error'); }
   }
   return <section className="panel">
@@ -102,8 +102,8 @@ function Devices({ state, onSent }){
       {items.map(s => <div key={s.id} className="push-dev">
         <span className={`pd-icon ${s.last_status || ''}`}><DevIcon device={s.device} /></span>
         <div className="pd-main">
-          <b>{s.full_name}</b>
-          <small>{s.email}{s.church_name && ` · ${s.church_name}`}</small>
+          <b>{s.full_name || 'Visitante sin cuenta'}</b>
+          <small>{s.user_id ? <>{s.email}{s.church_name && ` · ${s.church_name}`}</> : 'Se suscribió desde la página pública (sion.cd.com.py)'}</small>
           <div className="cr-meta">
             <span className="pill soft"><DevIcon device={s.device} size={12} /> {s.device}</span>
             <span className="pill soft" title={when(s.created_at)}>Desde {when(s.created_at)}</span>
@@ -124,7 +124,7 @@ function Devices({ state, onSent }){
 /* ---------- Campañas ---------- */
 const audienceText = (a, targets) => a?.type === 'church' ? `Iglesia: ${targets?.churches.find(c => c.id === a.id)?.name || 'una iglesia'}`
   : a?.type === 'user' ? `Persona: ${targets?.people.find(p => p.id === a.id)?.full_name || 'una persona'}`
-  : a?.type === 'subscription' ? 'Un dispositivo' : 'Todos los suscritos';
+  : a?.type === 'subscription' ? 'Un dispositivo' : a?.type === 'visitors' ? 'Visitantes sin cuenta' : 'Todos los suscritos';
 
 function Bar({ c }){
   const pct = n => c.total ? `${Math.round(n / c.total * 100)}%` : '0%';
@@ -197,7 +197,7 @@ function CampaignDetail({ id, onClose }){
       <div className="push-table">
         {data.items.map(d => <div key={d.id} className="pt-row">
           <span className="pd-icon sm"><DevIcon device={d.device || ''} size={15} /></span>
-          <span className="grow"><b>{d.full_name || 'Usuario borrado'}</b><small>{d.church_name || d.email}{d.device ? ` · ${d.device}` : ' · dispositivo quitado'}</small></span>
+          <span className="grow"><b>{d.full_name || (d.device ? 'Visitante sin cuenta' : 'Dispositivo quitado')}</b><small>{d.church_name || d.email}{d.device ? ` · ${d.device}` : ' · dispositivo quitado'}</small></span>
           <StatusPill status={d.status} error={d.error} />
           <small className="muted pt-time">{d.clicked_at ? `Abierta ${when(d.clicked_at)}` : d.shown_at ? `Llegó ${when(d.shown_at)}` : when(d.sent_at)}</small>
         </div>)}
@@ -215,7 +215,7 @@ function NewCampaign({ onClose, onCreated }){
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   useEffect(() => {
-    if (f.type !== 'all' && !f.id) { setCount(null); return; }
+    if ((f.type === 'church' || f.type === 'user') && !f.id) { setCount(null); return; }
     api(`/push/admin/audience?type=${f.type}${f.id ? `&id=${encodeURIComponent(f.id)}` : ''}`).then(setCount).catch(() => setCount(null));
   }, [f.type, f.id]);
   const minAt = useMemo(() => { const d = new Date(Date.now() + 5 * 60000); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }, []);
@@ -242,7 +242,7 @@ function NewCampaign({ onClose, onCreated }){
         </Field>
         <Field label="¿A quién?">
           <div className="pn-seg">
-            {[['all', 'Todos', Users], ['church', 'Una iglesia', ChurchIcon], ['user', 'Una persona', Smartphone]].map(([v, l, I]) =>
+            {[['all', 'Todos', Users], ['church', 'Una iglesia', ChurchIcon], ['user', 'Una persona', Smartphone], ['visitors', 'Visitantes', Globe]].map(([v, l, I]) =>
               <button type="button" key={v} className={f.type === v ? 'on' : ''} onClick={() => setF(x => ({ ...x, type: v, id: '' }))}><I size={15} /> {l}</button>)}
           </div>
         </Field>
@@ -267,7 +267,7 @@ function NewCampaign({ onClose, onCreated }){
             <em>ahora</em>
           </div>
         </div>
-        <div className="pn-count">{count ? <><b>{count.devices}</b> dispositivos · <b>{count.people}</b> personas</> : f.type === 'all' ? 'Calculando…' : 'Elegí a quién enviarla'}</div>
+        <div className="pn-count">{count ? <><b>{count.devices}</b> dispositivos · <b>{count.people}</b> personas</> : f.type === 'church' || f.type === 'user' ? 'Elegí a quién enviarla' : 'Calculando…'}</div>
         <Busy busy={busy} type="submit" className="btn primary" disabled={!f.title.trim() || (f.when === 'now' && !count?.devices)}>
           {f.when === 'later' ? <><CalendarClock size={16} /> Programar envío</> : <><Send size={16} /> Enviar ahora</>}
         </Busy>
