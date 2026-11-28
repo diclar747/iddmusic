@@ -14,6 +14,25 @@ function segments(line){
   return out;
 }
 
+/**
+ * Agrupa los segmentos por palabra para que, en pantallas angostas, la línea baje entre palabras y nunca en
+ * medio de una (antes «ADORAND» quedaba arriba y «O FRENTE…» abajo cuando el acorde caía dentro de la palabra).
+ */
+function words(segs){
+  const pieces = [];
+  for (const seg of segs) {
+    const parts = seg.text ? seg.text.match(/\S*\s+|\S+/g) : [''];
+    parts.forEach((t, i) => pieces.push({ chord: i === 0 ? seg.chord : null, text: t }));
+  }
+  const out = []; let cur = [];
+  for (const p of pieces) {
+    cur.push(p);
+    if (!p.text || /\s$/.test(p.text)) { out.push(cur); cur = []; }
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 /** Muestra letra con acordes encima (o solo letra si showChords=false). */
 export default function ChartView({ sections, showChords = true, fontSize = 17, activeSec = -1 }){
   if (!sections?.length) return <div className="empty small">Todavía no hay letra cargada.</div>;
@@ -23,11 +42,12 @@ export default function ChartView({ sections, showChords = true, fontSize = 17, 
       {(s.lines || []).map((l, j) => {
         const onlyChords = !(l.text || '').trim();
         if (!showChords) return onlyChords ? null : <div key={j} className="cl">{l.text}</div>;
-        return <div key={j} className={`cl ${onlyChords ? 'only-chords' : ''} ${l.chords?.length ? 'has-chords' : ''}`}>
-          {segments(l).map((seg, k) => <span key={k} className="seg">
-            {l.chords?.length > 0 && <b className="chord">{seg.chord || ' '}</b>}
+        const has = l.chords?.length > 0;
+        return <div key={j} className={`cl ${onlyChords ? 'only-chords' : ''} ${has ? 'has-chords' : ''}`}>
+          {words(segments(l)).map((w, k) => <span key={k} className="wd">{w.map((seg, m) => <span key={m} className="seg">
+            {has && <b className="chord">{seg.chord || ' '}</b>}
             <span className="lyr">{seg.text || (seg.chord ? '  ' : '')}</span>
-          </span>)}
+          </span>)}</span>)}
         </div>;
       })}
     </section>)}

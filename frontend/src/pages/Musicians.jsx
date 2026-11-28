@@ -101,14 +101,23 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const liveTitle = setlist?.songs?.[liveSong]?.title;
   const liveLabel = pos?.what === 'cancion' ? (pos.slideKind === 'title' ? 'portada' : pos.label || '') : (WHAT[pos?.what] || '').toLowerCase();
   const key = song?.original_key ? transposeChord(song.original_key, shift) : null;
+  const liveSongObj = setlist?.songs?.[liveSong];
+  const liveKey = liveSongObj?.original_key ? transposeChord(liveSongObj.original_key, shifts[liveSongObj.id] || 0) : null;
+  const onScreen = !paused && !extra && !!pos?.what && pos.what !== 'cancion';
 
-  // Lleva la sección en vivo a la vista.
+  // Lleva la sección en vivo a la vista. Una canción nueva (o la portada, o la primera estrofa) se muestra desde
+  // arriba, con el título; después cada sección que se proyecta sube a la vista.
+  const scrollTop = () => { bodyRef.current?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); };
+  const lastShown = useRef(null);
   useEffect(() => {
-    if (paused) return;
+    if (paused || onScreen) return;
+    const changed = lastShown.current !== `${shown}`; lastShown.current = `${shown}`;
     const el = bodyRef.current?.querySelector('.chart-sec.live');
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: tv ? 'center' : 'start' });
-    else if (pos?.what === 'cancion' && pos.slideKind === 'title') bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeSec, shown, paused, pos?.slideKind]);
+    if (!el || activeSec <= 0 || pos?.slideKind === 'title') { if (changed || activeSec <= 0) scrollTop(); return; }
+    // Recién montada (venía de la pantalla de espera o de otra canción): esperar a que se dibuje antes de bajar.
+    requestAnimationFrame(() => el.scrollIntoView({ behavior: changed ? 'auto' : 'smooth', block: tv ? 'center' : 'start' }));
+  }, [activeSec, shown, paused, onScreen, pos?.slideKind]);
+  useEffect(() => { if (onScreen) { lastShown.current = null; scrollTop(); } }, [onScreen]);
 
   // Pantalla siempre encendida en tablets/teléfonos.
   useEffect(() => {
@@ -175,22 +184,24 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     {finder && !tv && <SongFinder onPick={openExtra} onClose={() => setFinder(false)} />}
     {paused && !tv && <div className="mus-paused"><Pause size={15} /><span>En pausa · la proyección va por <b>{liveTitle || '—'}</b>{liveLabel ? ` (${liveLabel})` : ''}{extra ? <> · estás viendo <b>{extra.title}</b> del cancionero</> : null}</span>
       <button className="btn sm" onClick={online}><Play size={14} /> Volver en línea</button></div>}
-    {!paused && pos && pos.what !== 'cancion' && <div className={`mus-banner ${pos.what} ${pos.screen ? 'with-screen' : ''}`}>
-      {/* Lo mismo que se ve en el proyector: así el músico sabe que en este momento no se canta. */}
-      {pos.screen?.slide && <div className="mus-screen mini-stage"><Stage slide={pos.screen.slide} theme={pos.screen.theme} settings={{ ...pos.screen.settings, ...churchStage(church) }} animate={false} /></div>}
-      <div className="mus-banner-t">
-        <b>{WHAT[pos.what] || 'En pantalla'}</b>
-        {(pos.what === 'espera' || pos.what === 'pausa') && <span>No se está cantando en este momento.{liveTitle ? <> Canción siguiente: <strong>{liveTitle}</strong></> : null}</span>}
-        {pos.text && <span>{pos.text.lines?.join(' ')}{pos.text.reference && <em> — {pos.text.reference}</em>}</span>}
-        {pos.name && <span>{pos.name}</span>}
-      </div>
-    </div>}
 
     <main className="mus-body" ref={bodyRef} onClick={onTap}>
       {!groupId && sessions && <div className="mus-wait"><Guitar size={36} /><b>No pertenecés a ningún grupo todavía</b></div>}
       {groupId && !setlist && !extra && <div className="mus-wait"><Guitar size={36} /><b>Esperando la proyección{groupName ? ` de ${groupName}` : ''}</b><span>Cuando alguien proyecte desde IDD Music, acá aparece la canción con acordes y se va siguiendo sola.</span>
         {otherLive && <button className="btn gold sm" onClick={() => { manual.current = false; setGroupId(otherLive.group_id); }}><Radio size={14} /> Ahora proyecta {otherLive.group_name}: seguir</button>}</div>}
-      {song && <>
+      {/* Sin canción en el proyector (pantalla de espera, cuenta regresiva, imagen, versículo): solo esa pantalla,
+          sin acordes, para que se note que todavía no se canta. Cuando se proyecta una canción, aparece entera. */}
+      {onScreen && <div className="mus-onscreen">
+        {pos.screen?.slide ? <div className="mus-screen mini-stage"><Stage slide={pos.screen.slide} theme={pos.screen.theme} settings={{ ...pos.screen.settings, ...churchStage(church) }} animate={false} /></div>
+          : <div className="mus-screen empty"><Guitar size={40} /></div>}
+        <b className="mus-os-what">{WHAT[pos.what] || 'En pantalla'}</b>
+        {(pos.what === 'espera' || pos.what === 'pausa') && <span>No se está cantando en este momento.</span>}
+        {pos.text && <span>{pos.text.lines?.join(' ')}{pos.text.reference && <em> — {pos.text.reference}</em>}</span>}
+        {pos.name && <span>{pos.name}</span>}
+        {liveTitle && <span className="mus-os-next">Canción siguiente: <b>{liveTitle}</b>{liveKey ? ` · ${liveKey}` : ''}</span>}
+        {liveTitle && !tv && <button className="btn sm ghost-dark" onClick={pause}><Pause size={14} /> Ver los acordes antes (pausa)</button>}
+      </div>}
+      {song && !onScreen && <>
         <div className="mus-head">
           <h1>{song.title}</h1>
           <div className="mus-meta">{key && <span>Tono <b>{key}</b>{song.service_key && !shift ? ' (del culto)' : ''}</span>}{song.tempo_bpm && <span>{song.tempo_bpm} BPM</span>}{song.time_signature && <span>{song.time_signature}</span>}{song.author && <span>{song.author}</span>}{extra && <span>Del cancionero{extra.group_name ? ` · ${extra.group_name}` : ''}</span>}
