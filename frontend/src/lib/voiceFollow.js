@@ -64,53 +64,55 @@ export function songWords(sections){
 }
 
 // Palabras cortas y muy comunes: solas no alcanzan para saber dónde se está cantando.
-const WEAK = new Set('a al de del la las el lo los y e o u en que me te se mi tu su yo es un una por con para no ya oh'.split(' '));
+const WEAK = new Set('a al de del la las el lo los y e o u en que me te se mi tu su yo es un una por con para no ya oh ah'.split(' '));
 
-// Cuántas de las palabras escuchadas coinciden, en orden, con la canción terminando en la palabra `e`
-// (se permiten palabras salteadas o mal reconocidas). Las palabras comunes valen menos.
+// Lo escuchado contra la letra terminando en la palabra `e`, en orden (se permiten palabras salteadas o mal
+// reconocidas). Devuelve { score, strong }: strong = palabras «de verdad» (no comunes) que coinciden.
 function alignAt(flat, heard, e){
   const from = Math.max(0, e - heard.length - 3);
   const target = flat.slice(from, e + 1).map(x => x.w);
   const m = heard.length, n = target.length;
-  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
-    dp[i][j] = same(heard[i - 1], target[j - 1]) ? dp[i - 1][j - 1] + (WEAK.has(target[j - 1]) ? 0.4 : 1) : Math.max(dp[i - 1][j], dp[i][j - 1]);
-  return dp[m][n];
+  const sc = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  const st = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    if (same(heard[i - 1], target[j - 1])) {
+      const weak = WEAK.has(target[j - 1]);
+      sc[i][j] = sc[i - 1][j - 1] + (weak ? 0.4 : 1); st[i][j] = st[i - 1][j - 1] + (weak ? 0 : 1);
+    } else if (sc[i - 1][j] >= sc[i][j - 1]) { sc[i][j] = sc[i - 1][j]; st[i][j] = st[i - 1][j]; }
+    else { sc[i][j] = sc[i][j - 1]; st[i][j] = st[i][j - 1]; }
+  }
+  return { score: sc[m][n], strong: st[m][n] };
 }
 
 /**
- * Seguimiento palabra por palabra (como karaoke): a partir de la posición actual `p` (índice en `flat`, -1 al
- * empezar) y lo último que se escuchó, devuelve la nueva posición (la última palabra cantada) o `p` si no se
- * reconoció nada seguro. Avanza de a poco cerca de donde va; solo salta lejos (volver a empezar, un coro en
- * otra parte) si lo cantado coincide muy claro.
+ * Seguimiento de lo que se canta (palabras ya reconocidas, nunca adelantándose). Desde la posición actual `p`
+ * (índice en `flat`, -1 al empezar) devuelve la nueva posición: la última palabra cantada. Reglas:
+ * - solo avanza, y como mucho unas 3 líneas, con al menos 2 palabras de la letra reconocidas (1 si es la que sigue);
+ * - vuelve atrás o salta lejos (se empezó de nuevo, se repite un coro) solo con 3 o más palabras claras;
+ * - lo que no es de la canción (charla, ruido, texto inventado sobre la música) no la mueve.
  */
 export function followWords(flat, heardText, p = -1){
-  const heard = words(heardText).slice(-6);
-  if (!flat.length || !heard.length) return p;
+  const heard = words(heardText).slice(-8);
+  if (!flat.length || heard.length < 1) return p;
   const last = heard[heard.length - 1], prev = heard[heard.length - 2];
-  const anchors = e => same(flat[e].w, last) || (prev && same(flat[e].w, prev));
+  const anchors = e => same(flat[e].w, last) || (!!prev && same(flat[e].w, prev));
   let best = p, bestScore = 0, bestHit = 0;
-  // 1) Cerca: un poco atrás (se repite una palabra) y hasta ~3 líneas adelante.
-  const lo = Math.max(0, p - 4), hi = Math.min(flat.length - 1, p < 0 ? 24 : p + 28);
-  for (let e = lo; e <= hi; e++) {
-    if (!anchors(e)) continue;
-    const hit = alignAt(flat, heard, e);
-    const need = p < 0 ? 2 : (heard.length >= 3 ? 1.8 : 1.4);
-    if (hit < need) continue;
-    const score = hit * 10 - Math.abs(e - Math.max(p, 0)) * (e < p ? 0.8 : 0.25);
-    if (score > bestScore) { bestScore = score; best = e; bestHit = hit; }
+  const lo = p + 1, hi = Math.min(flat.length - 1, p < 0 ? 30 : p + 22);
+  for (let e = Math.max(0, lo); e <= hi; e++) {
+    if (!anchors(e) || WEAK.has(flat[e].w) && !(prev && same(flat[e].w, last) && alignAt(flat, heard, e).strong >= 2)) continue;
+    const { score, strong } = alignAt(flat, heard, e);
+    const ok = strong >= 2 || (strong >= 1 && p >= 0 && e - p <= 3);
+    if (!ok) continue;
+    const s = score * 10 - (e - Math.max(p, 0)) * 0.6;
+    if (s > bestScore) { bestScore = s; best = e; bestHit = score; }
   }
-  // 2) Lejos: solo con una coincidencia clara de varias palabras, y bastante mejor que la de cerca
-  //    (así «al estar ante ti» vuelve al principio y no se queda en otro «ante ti» más cercano).
-  if (heard.length < 4) return bestScore > 0 ? best : p;
-  let far = p, farHit = 0;
+  // Atrás o lejos: solo con una coincidencia clara (3+ palabras de la letra) y mejor que la de adelante.
   for (let e = 0; e < flat.length; e++) {
     if (e >= lo && e <= hi) continue;
     if (!anchors(e)) continue;
-    const hit = alignAt(flat, heard, e);
-    if (hit >= 3.4 && hit > farHit) { farHit = hit; far = e; }
+    const { score, strong } = alignAt(flat, heard, e);
+    if (strong >= 3 && score >= bestHit + 1 && score > 3) { best = e; bestHit = score; bestScore = 1; }
   }
-  if (farHit && farHit >= bestHit + 1.2) return far;
   return bestScore > 0 ? best : p;
 }
 

@@ -121,29 +121,16 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const flat = useMemo(() => songWords(sections), [sections]);
   const activeSec = auto ? -1 : projSec;
   const flatRef = useRef(flat); flatRef.current = flat;
-  // Posición en la letra: `matched` = última palabra reconocida; lo que se muestra (`sung`) se adelanta un poco
-  // según el ritmo con que se viene cantando, para compensar la demora del reconocimiento y que avance suave.
-  const follow = useRef({ matched: -1, at: 0, rate: 1.8, heard: [] });
+  // Posición en la letra: la última palabra reconocida. Nunca se adelanta a lo que se cantó.
+  const follow = useRef({ matched: -1, heard: [] });
   const [engine, setEngine] = useState('');        // 'ia' (Niro) | 'navegador'
-  const predict = () => {
-    const f = follow.current; if (f.matched < 0) return -1;
-    const lag = (Date.now() - f.at) / 1000;
-    const ahead = lag > 7 ? 0 : Math.min(Math.floor(f.rate * lag), 6);
-    return Math.min(flatRef.current.length - 1, f.matched + ahead);
-  };
-  useEffect(() => { follow.current = { matched: -1, at: 0, rate: 1.8, heard: [] }; setSung(-1); }, [song?.id]);
-  const onHeard = (text, endedAt, accumulate) => {
+  useEffect(() => { follow.current = { matched: -1, heard: [] }; setSung(-1); }, [song?.id]);
+  const onHeard = (text, accumulate) => {
     const f = follow.current;
-    f.heard = accumulate ? [...f.heard, ...text.split(/\s+/).filter(Boolean)].slice(-10) : text.split(/\s+/).filter(Boolean).slice(-10);
+    const add = text.split(/\s+/).filter(Boolean);
+    f.heard = (accumulate ? [...f.heard, ...add] : add).slice(-8);
     const np = followWords(flatRef.current, f.heard.join(' '), f.matched);
-    if (np >= 0 && np !== f.matched) {
-      if (f.matched >= 0 && np > f.matched && f.at) {
-        const dt = (endedAt - f.at) / 1000;
-        if (dt > 0.6) f.rate = Math.min(3.5, Math.max(0.8, 0.7 * f.rate + 0.3 * ((np - f.matched) / dt)));
-      }
-      f.matched = np; f.at = endedAt;
-    }
-    setSung(predict());
+    if (np !== f.matched) { f.matched = np; setSung(np); }
   };
   useEffect(() => {
     if (!auto) { setAutoState('off'); setEngine(''); return; }
@@ -162,22 +149,24 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
       // Con Niro IA (entiende el canto con música de fondo); si el servidor no la tiene, el reconocimiento del navegador.
       const ia = recorderSupported() && await aiAvailable();
       if (cancelled) return;
-      if (ia) { setEngine('ia'); stop = listenAI({ onText: (t, at) => onHeard(t, at, true), onState }); }
-      else if (voiceSupported()) { setEngine('navegador'); voiceLog('Auto con el reconocimiento del navegador'); stop = listen({ onText: t => onHeard(t, Date.now(), false), onState }); }
+      if (ia) { setEngine('ia'); stop = listenAI({ onText: t => onHeard(t, true), onState }); }
+      else if (voiceSupported()) { setEngine('navegador'); voiceLog('Auto con el reconocimiento del navegador'); stop = listen({ onText: t => onHeard(t, false), onState }); }
       else onState('unsupported');
     })();
-    // Entre una frase reconocida y la siguiente, la marca sigue avanzando al ritmo del canto.
-    const tick = setInterval(() => setSung(p => { const n = predict(); return n === p ? p : n; }), 300);
-    return () => { cancelled = true; clearInterval(tick); stop(); };
+    return () => { cancelled = true; stop(); };
   }, [auto]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 7000); return () => clearTimeout(t); }, [note]);
   const sungLine = auto && sung >= 0 ? flat[sung] : null;   // { sec, line, k }: línea y palabra que se cantan
-  // Baja despacio, una línea por vez: la línea que se canta queda a un tercio de la pantalla (se ve lo que sigue).
+  // La pantalla no se mueve mientras se canta la misma estrofa: cuando empieza otra, esa estrofa sube arriba.
+  // Solo si la línea que se canta quedó abajo de todo (estrofa larga en un teléfono) se corre lo justo.
+  const lastSec = useRef(-1);
   useEffect(() => {
-    if (!sungLine || onScreen) return;
+    if (!sungLine || onScreen) { if (!sungLine) lastSec.current = -1; return; }
     const el = bodyRef.current?.querySelector('.cl.sung'); if (!el) return;
-    const top = el.getBoundingClientRect().top, want = window.innerHeight * 0.34;
-    if (Math.abs(top - want) > 24) window.scrollTo({ top: window.scrollY + top - want, behavior: 'smooth' });
+    const sec = el.closest('.chart-sec');
+    if (sungLine.sec !== lastSec.current) { lastSec.current = sungLine.sec; sec?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const r = el.getBoundingClientRect(), topBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mus-top')) || 0;
+    if (r.bottom > window.innerHeight - 24 || r.top < topBar) window.scrollTo({ top: window.scrollY + r.top - topBar - window.innerHeight * 0.2, behavior: 'smooth' });
   }, [sungLine?.sec, sungLine?.line]);
   useEffect(() => { if (!fab) return; const t = setTimeout(() => { setFab(false); setFabOpen(false); }, fabOpen ? 12000 : 5000); return () => clearTimeout(t); }, [fab, fabOpen, fabTick]);
   const poke = () => { setFab(true); setFabTick(t => t + 1); };
