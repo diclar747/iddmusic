@@ -550,3 +550,9 @@ button.mus-status{border:0;font:inherit;cursor:pointer}
 .mus-sheet-list button.on{border-color:#e7c77a88;background:#e7c77a1c}
 @keyframes sheetUp{from{transform:translateY(40%);opacity:.4}}
 @keyframes sheetBg{from{opacity:0}}
+
+/* El menú nunca se sale de la pantalla del teléfono */
+.fab-menu > *{min-width:0}
+.fab-item span,.fab-item small{overflow:hidden;text-overflow:ellipsis}
+.fab-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fab-grid small{line-height:1.15;text-align:center}

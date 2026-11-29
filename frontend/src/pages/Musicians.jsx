@@ -259,8 +259,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
         {voiceSupported() && <button className={`fab-item ${auto ? 'on auto' : ''}`} onClick={() => setAuto(a => !a)}>
           <Mic size={18} /><span><b>Auto {auto ? '· activado' : ''}</b><small>{auto ? (autoState === 'listening' ? 'escuchando: la letra sigue lo que se canta' : 'encendiendo el micrófono…') : 'la letra avanza sola con tu voz'}</small></span></button>}
         {setlist?.songs?.length > 0 && <button className={`fab-item ${listOpen ? 'on' : ''}`} onClick={() => { setListOpen(true); setFabOpen(false); }}>
-          <ListMusic size={18} /><span><b>Lista de canciones</b><small>{setlist.songs.length} {setlist.songs.length === 1 ? 'canción' : 'canciones'} en orden{setlist.title ? ` · ${setlist.title}` : ''}</small></span></button>}
-        {sessions?.length > 1 && <label className="fab-group"><span>Grupo</span><select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); setFabOpen(false); }}>{sessions.map(x => <option key={x.group_id} value={x.group_id}>{x.group_name}{x.active ? ' · proyectando' : ''}</option>)}</select></label>}
+          <ListMusic size={18} /><span><b>Lista de canciones</b><small>{setlist.songs.length} {setlist.songs.length === 1 ? 'canción' : 'canciones'} en el orden del culto</small></span></button>}
         <div className="fab-row"><span>Tono</span><button onClick={() => setShift(-1)} title="Bajar medio tono"><Minus size={16} /></button>
           <b>{key || '—'}{shift ? <small> ({shift > 6 ? shift - 12 : `+${shift}`})</small> : null}</b><button onClick={() => setShift(1)} title="Subir medio tono"><Plus size={16} /></button></div>
         <div className="fab-row"><span>Letra</span><button onClick={() => setSize(v => Math.max(12, v - 2))} title="Letra más chica"><Type size={13} /></button>
