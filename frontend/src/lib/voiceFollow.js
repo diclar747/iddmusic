@@ -11,17 +11,29 @@ export const words = t => String(t || '').normalize('NFD').replace(/[\u0300-\u03
   .replace(/[-'’]/g, '').replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/).filter(Boolean);
 
 // Dos palabras «suenan igual» si son iguales, una empieza con la otra (≥4 letras) o difieren en una letra.
+// Cómo suena en español: h muda, v=b, z/ce/ci=s, ll=y, qu/k/c fuerte=k, doble letra simple.
+const phon = w => w.replace(/h/g, '').replace(/v/g, 'b').replace(/z/g, 's').replace(/c([ei])/g, 's$1').replace(/ll/g, 'y')
+  .replace(/qu/g, 'k').replace(/c/g, 'k').replace(/x/g, 'ks').replace(/(.)\1+/g, '$1');
+function edits(a, b, max){
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// Dos palabras «suenan igual»: iguales por sonido, una empieza con la otra (≥4 letras) o casi iguales
+// (1 letra de diferencia desde 4 letras, 2 desde 7: «digo»≈«digno», «multitudes»≈«multitude»).
 function same(a, b){
   if (a === b) return true;
-  if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
-  if (Math.abs(a.length - b.length) > 1 || a.length < 4) return false;
-  let i = 0, j = 0, diff = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { i++; j++; continue; }
-    if (++diff > 1) return false;
-    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
-  }
-  return diff + (a.length - i) + (b.length - j) <= 1;
+  const x = phon(a), y = phon(b);
+  if (x === y) return true;
+  if (x.length >= 4 && y.length >= 4 && (x.startsWith(y) || y.startsWith(x))) return true;
+  const n = Math.min(x.length, y.length);
+  if (n < 4) return false;
+  return edits(x, y, 2) <= (n >= 7 ? 2 : 1);
 }
 
 /**
@@ -68,8 +80,8 @@ const WEAK = new Set('a al de del la las el lo los y e o u en que me te se mi tu
 
 // Lo escuchado contra la letra terminando en la palabra `e`, en orden (se permiten palabras salteadas o mal
 // reconocidas). Devuelve { score, strong }: strong = palabras «de verdad» (no comunes) que coinciden.
-function alignAt(flat, heard, e){
-  const from = Math.max(0, e - heard.length - 3);
+function alignAt(flat, heard, e, min = 0){
+  const from = Math.max(0, min, e - heard.length - 3);
   const target = flat.slice(from, e + 1).map(x => x.w);
   const m = heard.length, n = target.length;
   const sc = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
@@ -94,21 +106,28 @@ function alignAt(flat, heard, e){
 export function followWords(flat, heardText, p = -1){
   const heard = words(heardText).slice(-8);
   if (!flat.length || heard.length < 1) return p;
-  const last = heard[heard.length - 1], prev = heard[heard.length - 2];
-  const anchors = e => same(flat[e].w, last) || (!!prev && same(flat[e].w, prev));
+  // La posición tiene que coincidir con alguna de las últimas palabras escuchadas (Niro corta los trozos en
+  // cualquier parte: «entre las monti» termina en una palabra a medias).
+  const recent = heard.slice(-4);
+  const anchors = e => recent.some(h => same(flat[e].w, h));
   let best = p, bestScore = 0, bestHit = 0;
-  const lo = p + 1, hi = Math.min(flat.length - 1, p < 0 ? 30 : p + 22);
+  const lo = p + 1, hi = Math.min(flat.length - 1, p < 0 ? 30 : p + 26);
   for (let e = Math.max(0, lo); e <= hi; e++) {
-    if (!anchors(e) || WEAK.has(flat[e].w) && !(prev && same(flat[e].w, last) && alignAt(flat, heard, e).strong >= 2)) continue;
-    const { score, strong } = alignAt(flat, heard, e);
-    const ok = strong >= 2 || (strong >= 1 && p >= 0 && e - p <= 3);
+    // Hacia adelante solo cuentan las palabras nuevas (después de donde va), no las que ya se cantaron.
+    if (!anchors(e)) continue;
+    const { score, strong } = alignAt(flat, heard, e, lo);
+    if (WEAK.has(flat[e].w) && strong < 2) continue;
+    // Una sola palabra alcanza si es la que sigue o una palabra larga (no común) de las líneas que vienen.
+    const ok = strong >= 2 || (strong >= 1 && p >= 0 && (e - p <= 3 || (flat[e].w.length >= 5 && e - p <= 24)));
     if (!ok) continue;
     const s = score * 10 - (e - Math.max(p, 0)) * 0.6;
     if (s > bestScore) { bestScore = s; best = e; bestHit = score; }
   }
-  // Atrás o lejos: solo con una coincidencia clara (3+ palabras de la letra) y mejor que la de adelante.
+  // Atrás o lejos: solo con una coincidencia clara (3+ palabras de la letra) y mejor que la de adelante. Nunca
+  // unas pocas palabras para atrás (eso es la misma frase que se sigue escuchando, no volver a empezar).
   for (let e = 0; e < flat.length; e++) {
     if (e >= lo && e <= hi) continue;
+    if (p >= 0 && e <= p && e > p - 10) continue;
     if (!anchors(e)) continue;
     const { score, strong } = alignAt(flat, heard, e);
     if (strong >= 3 && score >= bestHit + 1 && score > 3) { best = e; bestHit = score; bestScore = 1; }

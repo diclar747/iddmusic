@@ -1,4 +1,5 @@
 import React from 'react';
+import { words as wordKeys } from '../lib/voiceFollow.js';
 
 /** Divide una línea en segmentos [{chord, text}] según la posición de cada acorde. */
 function segments(line){
@@ -41,12 +42,14 @@ export default function ChartView({ sections, showChords = true, fontSize = 17, 
       {s.label && <div className="sec-label">{s.label}</div>}
       {(s.lines || []).map((l, j) => {
         const onlyChords = !(l.text || '').trim();
-        // La línea que se canta en modo Auto: sin marca visible, solo para que la vista la siga.
+        // Modo Auto: en la línea que se canta, las palabras ya cantadas se pintan de verde (sin subrayar).
         const sung = activeLine && activeLine.sec === i && activeLine.line === j ? 'sung' : '';
-        if (!showChords) return onlyChords ? null : <div key={j} className={`cl ${sung}`}>{l.text}</div>;
+        let n = 0;
+        const mark = text => { if (!sung) return ''; const c = wordKeys(text).length; if (!c) return ''; const at = n; n += c; return at <= activeLine.k ? 'done' : ''; };
+        if (!showChords) return onlyChords ? null : <div key={j} className={`cl ${sung}`}>{sung ? (l.text || '').split(/(\s+)/).map((t, k) => <span key={k} className={`pw ${mark(t)}`}>{t}</span>) : l.text}</div>;
         const has = l.chords?.length > 0;
         return <div key={j} className={`cl ${onlyChords ? 'only-chords' : ''} ${has ? 'has-chords' : ''} ${sung}`}>
-          {words(segments(l)).map((w, k) => <span key={k} className="wd">{w.map((seg, m) => <span key={m} className="seg">
+          {words(segments(l)).map((w, k) => <span key={k} className={`wd ${mark(w.map(x => x.text).join(''))}`}>{w.map((seg, m) => <span key={m} className="seg">
             {has && <b className="chord">{seg.chord || ' '}</b>}
             <span className="lyr">{seg.text || (seg.chord ? '  ' : '')}</span>
           </span>)}</span>)}
