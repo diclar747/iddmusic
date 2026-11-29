@@ -116,7 +116,8 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const key = song?.original_key ? transposeChord(song.original_key, shift) : null;
   const liveSongObj = setlist?.songs?.[liveSong];
   const liveKey = liveSongObj?.original_key ? transposeChord(liveSongObj.original_key, shifts[liveSongObj.id] || 0) : null;
-  const onScreen = !paused && !extra && !!pos?.what && pos.what !== 'cancion';
+  // Con Auto activado siempre se ve la letra (el músico canta aunque el proyector esté en la pantalla de espera).
+  const onScreen = !paused && !extra && !auto && !!pos?.what && pos.what !== 'cancion';
   // En Auto manda la voz; la estrofa que marca el proyectista no se pinta.
   const flat = useMemo(() => songWords(sections), [sections]);
   const activeSec = auto ? -1 : projSec;
