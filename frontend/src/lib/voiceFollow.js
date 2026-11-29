@@ -1,6 +1,8 @@
 // Modo «Auto» de los músicos: escucha lo que se canta (reconocimiento de voz del navegador) y sigue la letra
 // sola, línea por línea. Si se vuelve a empezar la canción o se repite un coro, salta a esa parte.
 
+import { api } from '../api.js';
+
 const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 export const voiceSupported = () => !!Rec;
 
@@ -110,4 +112,73 @@ export function followWords(flat, heardText, p = -1){
   }
   if (farHit && farHit >= bestHit + 1.2) return far;
   return bestScore > 0 ? best : p;
+}
+
+/** Registro en el servidor (Registros del sitio → [navegador]) para verificar el modo Auto en los teléfonos. */
+export function voiceLog(message){
+  try { fetch('/api/client-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'voz', message, where: location.hash, ua: navigator.userAgent }) }); } catch { /* */ }
+}
+
+export const recorderSupported = () => !!(typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined');
+let aiStatus = null;
+/** ¿El servidor tiene Niro IA para reconocer la voz? (se consulta una vez) */
+export const aiAvailable = () => aiStatus ??= api('/voice/status').then(d => !!d?.ai).catch(() => false);
+
+/**
+ * Reconocimiento con Niro IA: graba de a trozos de ~2,5 s (solo los que tienen sonido) y los manda al servidor,
+ * que los transcribe con Niro. Sirve con música de fondo y canto, donde el reconocimiento del navegador falla.
+ * onText(texto, momentoEnQueTerminóElTrozo) llega en orden; los trozos atrasados se descartan.
+ */
+export function listenAI({ onText, onState }){
+  let stopped = false, stream = null, ctx = null, meter = null, timer = null, rec = null, fails = 0, seq = 0, applied = 0, peak = 0;
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+  const ext = /mp4/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+  const cleanup = () => {
+    clearTimeout(timer); clearInterval(meter);
+    try { if (rec && rec.state !== 'inactive') rec.stop(); } catch { /* */ }
+    stream?.getTracks().forEach(t => t.stop()); ctx?.close().catch(() => {});
+  };
+  const fail = st => { if (stopped) return; stopped = true; cleanup(); onState?.(st); };
+  (async () => {
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+    catch (e) { voiceLog(`Auto IA: sin micrófono (${e.name})`); fail('denied'); return; }
+    if (stopped) { cleanup(); return; }
+    // Nivel de sonido: los trozos en silencio no se mandan (no gastan créditos).
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.();
+      const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      meter = setInterval(() => { an.getFloatTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]; peak = Math.max(peak, Math.sqrt(sum / buf.length)); }, 120);
+    } catch { peak = 1; }
+    voiceLog(`Auto IA iniciado (${type || 'formato por defecto'})`);
+    onState?.('listening');
+    const chunk = () => {
+      if (stopped) return;
+      const parts = [];
+      try { rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch (e) { voiceLog(`Auto IA: no se puede grabar (${e.message})`); fail('error'); return; }
+      const r = rec; peak = meter ? 0 : 1;
+      r.ondataavailable = e => { if (e.data?.size) parts.push(e.data); };
+      r.onstop = async () => {
+        const endedAt = Date.now(), loud = peak > 0.012, n = ++seq;
+        chunk();                                  // el próximo trozo ya empieza a grabarse
+        if (!loud || !parts.length) return;
+        const form = new FormData();
+        form.append('file', new Blob(parts, { type: r.mimeType || type || 'audio/webm' }), `canto.${ext}`);
+        try {
+          const d = await api('/voice/transcribe', { method: 'POST', form });
+          fails = 0;
+          if (n > applied) { applied = n; if (d?.text) onText(d.text, endedAt); }
+        } catch (e) {
+          if (stopped) return;
+          voiceLog(`Auto IA: error ${e.status || ''} ${e.message}`);
+          if (e.status === 503 || e.status === 401 || e.status === 403) fail('unavailable');
+          else if (++fails >= 4) fail('error');
+        }
+      };
+      r.start();
+      timer = setTimeout(() => { try { if (r.state !== 'inactive') r.stop(); } catch { /* */ } }, 2500);
+    };
+    chunk();
+  })();
+  return () => { stopped = true; cleanup(); };
 }

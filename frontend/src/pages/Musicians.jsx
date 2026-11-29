@@ -9,7 +9,7 @@ import Stage from '../components/Stage.jsx';
 import { useChurch } from '../components/TopBar.jsx';
 import { churchStage } from '../lib/standby.js';
 import { SION_MARK } from '../lib/brand.js';
-import { voiceSupported, songWords, followWords, listen } from '../lib/voiceFollow.js';
+import { voiceSupported, recorderSupported, aiAvailable, songWords, followWords, listen, listenAI, voiceLog } from '../lib/voiceFollow.js';
 
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } };
@@ -121,21 +121,54 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const flat = useMemo(() => songWords(sections), [sections]);
   const activeSec = auto ? -1 : projSec;
   const flatRef = useRef(flat); flatRef.current = flat;
-  useEffect(() => { setSung(-1); }, [song?.id]);
-  useEffect(() => {
-    if (!auto) { setAutoState('off'); return; }
-    return listen({
-      onText: t => setSung(cur => followWords(flatRef.current, t, cur)),
-      onState: st => {
-        setAutoState(st);
-        if (st === 'denied' || st === 'unsupported' || st === 'error') {
-          setAuto(false);
-          setNote(st === 'denied' ? 'Para el modo Auto hay que permitir el micrófono (candado de la barra de direcciones → Micrófono → Permitir).'
-            : st === 'unsupported' ? 'Este navegador no reconoce la voz. Usá Chrome (Android, Windows) o Safari (iPhone/iPad).'
-            : 'Se cortó el reconocimiento de voz (¿sin internet?). Volvé a activar Auto.');
-        }
+  // Posición en la letra: `matched` = última palabra reconocida; lo que se muestra (`sung`) se adelanta un poco
+  // según el ritmo con que se viene cantando, para compensar la demora del reconocimiento y que avance suave.
+  const follow = useRef({ matched: -1, at: 0, rate: 1.8, heard: [] });
+  const [engine, setEngine] = useState('');        // 'ia' (Niro) | 'navegador'
+  const predict = () => {
+    const f = follow.current; if (f.matched < 0) return -1;
+    const lag = (Date.now() - f.at) / 1000;
+    const ahead = lag > 7 ? 0 : Math.min(Math.floor(f.rate * lag), 6);
+    return Math.min(flatRef.current.length - 1, f.matched + ahead);
+  };
+  useEffect(() => { follow.current = { matched: -1, at: 0, rate: 1.8, heard: [] }; setSung(-1); }, [song?.id]);
+  const onHeard = (text, endedAt, accumulate) => {
+    const f = follow.current;
+    f.heard = accumulate ? [...f.heard, ...text.split(/\s+/).filter(Boolean)].slice(-10) : text.split(/\s+/).filter(Boolean).slice(-10);
+    const np = followWords(flatRef.current, f.heard.join(' '), f.matched);
+    if (np >= 0 && np !== f.matched) {
+      if (f.matched >= 0 && np > f.matched && f.at) {
+        const dt = (endedAt - f.at) / 1000;
+        if (dt > 0.6) f.rate = Math.min(3.5, Math.max(0.8, 0.7 * f.rate + 0.3 * ((np - f.matched) / dt)));
       }
-    });
+      f.matched = np; f.at = endedAt;
+    }
+    setSung(predict());
+  };
+  useEffect(() => {
+    if (!auto) { setAutoState('off'); setEngine(''); return; }
+    let stop = () => {}, cancelled = false;
+    const onState = st => {
+      setAutoState(st);
+      if (st === 'denied' || st === 'unsupported' || st === 'error' || st === 'unavailable') {
+        setAuto(false);
+        setNote(st === 'denied' ? 'Para el modo Auto hay que permitir el micrófono (candado de la barra de direcciones → Micrófono → Permitir).'
+          : st === 'unsupported' ? 'Este navegador no puede usar el micrófono. Usá Chrome (Android, Windows) o Safari (iPhone/iPad).'
+          : 'Se cortó el reconocimiento de voz (¿sin internet?). Volvé a activar Auto.');
+      }
+    };
+    setAutoState('starting');
+    (async () => {
+      // Con Niro IA (entiende el canto con música de fondo); si el servidor no la tiene, el reconocimiento del navegador.
+      const ia = recorderSupported() && await aiAvailable();
+      if (cancelled) return;
+      if (ia) { setEngine('ia'); stop = listenAI({ onText: (t, at) => onHeard(t, at, true), onState }); }
+      else if (voiceSupported()) { setEngine('navegador'); voiceLog('Auto con el reconocimiento del navegador'); stop = listen({ onText: t => onHeard(t, Date.now(), false), onState }); }
+      else onState('unsupported');
+    })();
+    // Entre una frase reconocida y la siguiente, la marca sigue avanzando al ritmo del canto.
+    const tick = setInterval(() => setSung(p => { const n = predict(); return n === p ? p : n; }), 300);
+    return () => { cancelled = true; clearInterval(tick); stop(); };
   }, [auto]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 7000); return () => clearTimeout(t); }, [note]);
   const sungLine = auto && sung >= 0 ? flat[sung] : null;   // { sec, line, k }: línea y palabra que se cantan
@@ -263,8 +296,8 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
         <div className="fab-head"><img src={SION_MARK} alt="" /><span><b>SION Music</b><small>{groupName || 'Músicos'}</small></span></div>
         {setlist && <button className={`fab-item ${paused ? '' : 'on'}`} onClick={() => { paused ? online() : pause(); }}>
           {paused ? <Play size={18} /> : <Pause size={18} />}<span><b>{paused ? 'Volver en línea' : 'Pausa'}</b><small>{paused ? 'seguir otra vez la proyección' : 'mirar otra canción sin que te muevan'}</small></span></button>}
-        {voiceSupported() && <button className={`fab-item ${auto ? 'on auto' : ''}`} onClick={() => setAuto(a => !a)}>
-          <Mic size={18} /><span><b>Auto {auto ? '· activado' : ''}</b><small>{auto ? (autoState === 'listening' ? 'escuchando: la letra sigue lo que se canta' : 'encendiendo el micrófono…') : 'la letra avanza sola con tu voz'}</small></span></button>}
+        {(voiceSupported() || recorderSupported()) && <button className={`fab-item ${auto ? 'on auto' : ''}`} onClick={() => setAuto(a => !a)}>
+          <Mic size={18} /><span><b>Auto {auto ? '· activado' : ''}</b><small>{auto ? (autoState === 'listening' ? `escuchando${engine === 'ia' ? ' con IA Niro' : ''}: la letra sigue lo que se canta` : 'encendiendo el micrófono…') : 'la letra avanza sola con lo que se canta'}</small></span></button>}
         {setlist?.songs?.length > 0 && <button className={`fab-item ${listOpen ? 'on' : ''}`} onClick={() => { setListOpen(true); setFabOpen(false); }}>
           <ListMusic size={18} /><span><b>Lista de canciones</b><small>{setlist.songs.length} {setlist.songs.length === 1 ? 'canción' : 'canciones'} en el orden del culto</small></span></button>}
         <div className="fab-row"><span>Tono</span><button onClick={() => setShift(-1)} title="Bajar medio tono"><Minus size={16} /></button>

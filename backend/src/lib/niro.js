@@ -65,3 +65,31 @@ export function parseMusicResponse(body){
     chart: String(obj.chart || '').replace(/\r\n/g, '\n').trim()
   };
 }
+
+/**
+ * Transcribe un trozo corto de audio (lo que se está cantando) con Niro: POST /api/v1/audio/transcriptions.
+ * Devuelve { text, cost, latencyMs }. Si el trozo no tiene voz (solo instrumentos, silencio) Niro responde 422:
+ * se devuelve texto vacío en vez de error.
+ */
+export async function niroTranscribeAudio(buffer, filename, mimeType){
+  if (!niroConfigured()) throw new HttpError(503, 'El reconocimiento de voz con IA no está configurado (falta NIRO_API_KEY)');
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: mimeType || 'audio/webm' }), filename || 'audio.webm');
+  let res;
+  try {
+    res = await fetch(`${BASE}/api/v1/audio/transcriptions`, {
+      method: 'POST', headers: { Authorization: `Bearer ${process.env.NIRO_API_KEY}` }, body: form, signal: AbortSignal.timeout(20000)
+    });
+  } catch (e) {
+    throw new HttpError(502, 'No se pudo conectar con Niro IA: ' + (e.name === 'TimeoutError' ? 'tiempo de espera agotado' : e.message));
+  }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 422) return { text: '', cost: 0, latencyMs: null, empty: true };
+  if (!res.ok) {
+    const detail = body?.error?.message || body?.error || body?.message || res.statusText;
+    throw new HttpError(502, res.status === 401 ? 'La API Key de Niro no es válida o fue revocada'
+      : res.status === 402 ? 'La organización de Niro no tiene saldo suficiente en la wallet'
+      : `Niro IA respondió ${res.status}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+  }
+  return { text: typeof body.text === 'string' ? body.text : '', cost: body.cost ?? null, latencyMs: body.latencyMs ?? null };
+}
