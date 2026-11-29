@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Guitar, Minus, Plus, Maximize, Minimize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, Search, X, Mic } from 'lucide-react';
+import { ArrowLeft, Guitar, Minus, Plus, Maximize, Minimize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, X, Mic, ListMusic } from 'lucide-react';
 import { api } from '../api.js';
 import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord } from '../lib/chart.js';
@@ -33,7 +33,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState(null);           // índice del repertorio elegido en pausa (null = la canción en vivo)
   const [extra, setExtra] = useState(null);         // canción del cancionero abierta en pausa
-  const [finder, setFinder] = useState(false);
+  const [listOpen, setListOpen] = useState(false); // lista del repertorio (desde el botón flotante)
   // Pantalla completa: se esconden la barra y la fila de canciones para ver toda la letra; con doble toque
   // (o doble clic) aparecen un momento. En iPhone (sin pantalla completa real) igual se esconden.
   const [immersive, setImmersive] = useState(false);
@@ -47,6 +47,8 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [awake, setAwake] = useState(false);
   const [ready, setReady] = useState(!receiver);   // en el TV espera el token que manda el presentador
   const bodyRef = useRef(null);
+  const topRef = useRef(null);
+  const tabsRef = useRef(null);
   const manual = useRef(!!initialGroup);           // eligió el grupo a mano: no se cambia solo
   const church = useChurch();
   // Modo Auto: la letra sigue la voz de quien canta (cada músico lo activa en su tablet/teléfono).
@@ -139,6 +141,14 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   useEffect(() => { if (sungLine && !onScreen) bodyRef.current?.querySelector('.cl.sung')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [sung, sungLine?.sec]);
   useEffect(() => { if (!fab) return; const t = setTimeout(() => { setFab(false); setFabOpen(false); }, fabOpen ? 12000 : 5000); return () => clearTimeout(t); }, [fab, fabOpen, fabTick]);
   const poke = () => { setFab(true); setFabTick(t => t + 1); };
+  // Alto de la barra fija de arriba: la letra que sube a la vista queda debajo de ella, no tapada.
+  useEffect(() => {
+    const el = topRef.current; if (!el || !window.ResizeObserver) return;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--mus-top', `${immersive ? 0 : el.offsetHeight}px`));
+    ro.observe(el); return () => ro.disconnect();
+  }, [immersive]);
+  // La pestaña de la canción que se muestra queda siempre a la vista.
+  useEffect(() => { tabsRef.current?.querySelector('.mus-tab.on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }, [shown, extra, setlist]);
 
   // Lleva la sección en vivo a la vista. Una canción nueva (o la portada, o la primera estrofa) se muestra desde
   // arriba, con el título; después cada sección que se proyecta sube a la vista.
@@ -181,7 +191,6 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   };
   const pause = () => { setPaused(true); setView(liveSong); };
   const online = () => { setPaused(false); setView(null); setExtra(null); setFinder(false); };
-  const openExtra = async id => { try { const s = await api(`/songs/${id}`); setExtra(s); setPaused(true); setFinder(false); bodyRef.current?.scrollTo({ top: 0 }); } catch { /* */ } };
   const groupName = sessions?.find(s => s.group_id === groupId)?.group_name;
   const nextSong = setlist?.songs?.[shown + 1];
   const otherLive = sessions?.find(x => x.active && x.group_id !== groupId);
@@ -190,24 +199,27 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
 
   return <div className={`mus ${tv ? 'tv' : ''} ${immersive ? 'immersive' : ''} ${immersive && bars ? 'bars' : ''} ${auto ? 'auto' : ''}`}
     onPointerDown={e => { if (tv || e.target.closest?.('.mus-fab')) return; if (fabOpen) setFabOpen(false); poke(); }}>
-    {!tv && <div className="mus-top" onPointerDown={() => immersive && setBarsTick(t => t + 1)}>
+    {!tv && <div className="mus-top" ref={topRef} onPointerDown={() => immersive && setBarsTick(t => t + 1)}>
     <header className="mus-bar">
-      <a className="icon-btn dark" href="#/" title="Salir"><ArrowLeft size={18} /></a>
-      <div className="mus-title"><b><Guitar size={16} /> Músicos</b>
-        {sessions?.length > 1 ? <select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); }}>{sessions.map(s => <option key={s.group_id} value={s.group_id}>{s.active ? '● ' : ''}{s.group_name}</option>)}</select> : <small>{groupName}</small>}
-      </div>
-      <button className={`mus-status ${paused ? 'paused' : status}`} onClick={() => setlist && (paused ? online() : pause())} title={pos?.by ? `Proyecta: ${pos.by}` : 'Tocá para pausar o volver en línea'}>{paused ? <><Pause size={13} /> En pausa</> : status === 'live' ? (setlist ? <><Radio size={13} /> En línea</> : 'Esperando proyección') : status === 'offline' ? <><WifiOff size={13} /> Reconectando…</> : status === 'denied' ? 'Sin acceso' : <Loader2 className="spin" size={13} />}</button>
-      {auto && <button className={`mus-auto-chip ${autoState}`} onClick={() => setAuto(false)} title="Apagar el modo Auto"><Mic size={13} /> Auto{autoState === 'listening' ? '' : '…'}</button>}
+      <a className="mus-back" href="#/" title="Salir"><ArrowLeft size={18} /></a>
+      <img className="mus-logo" src={SION_MARK} alt="" />
+      <div className="mus-title"><b>Músicos</b><small>{groupName || ' '}</small></div>
+      {auto && <button className={`mus-auto-chip ${autoState}`} onClick={() => setAuto(false)} title="Apagar el modo Auto"><Mic size={13} /> Auto</button>}
+      <button className={`mus-status ${paused ? 'paused' : status}`} onClick={() => setlist && (paused ? online() : pause())} title={pos?.by ? `Proyecta: ${pos.by}` : 'Tocá para pausar o volver en línea'}>{paused ? <><Pause size={13} /> En pausa</> : status === 'live' ? (setlist ? <><Radio size={13} /> En línea</> : 'Esperando') : status === 'offline' ? <><WifiOff size={13} /> Reconectando…</> : status === 'denied' ? 'Sin acceso' : <Loader2 className="spin" size={13} />}</button>
     </header>
 
-    {setlist?.songs?.length > 0 && !tv && <nav className="mus-setlist">{setlist.songs.map((s, i) => <button key={s.id} className={`${i === shown && !extra ? 'on' : ''} ${i === liveSong ? 'live' : ''}`} onClick={() => pick(i)}>
-      <span>{i + 1}</span>{s.title}{i === liveSong && <Radio size={11} />}</button>)}</nav>}
+    {/* El repertorio en orden, como pestañas: la que se proyecta lleva el punto verde; tocar otra la abre (en pausa). */}
+    {setlist?.songs?.length > 0 && <nav className="mus-tabs" ref={tabsRef}>{setlist.songs.map((s, i) => <button key={s.id} className={`mus-tab ${i === shown && !extra ? 'on' : ''} ${i === liveSong ? 'live' : ''}`} onClick={() => pick(i)} title={s.title}>
+      <span className="n">{i + 1}</span><span className="t">{s.title}</span>{i === liveSong && <i className="dot" />}</button>)}</nav>}
+
+    {paused && <div className="mus-pausebar"><Pause size={14} />
+      <span>{extra ? <>Viendo <b>{extra.title}</b> · </> : null}Se proyecta: <b>{onScreen || pos?.what !== 'cancion' ? (WHAT[pos?.what] || liveTitle || '—') : liveTitle || '—'}</b>{pos?.what === 'cancion' && liveLabel ? <em> · {liveLabel}</em> : null}</span>
+      <button onClick={online}><Play size={13} /> En línea</button></div>}
     </div>}
     {hint && immersive && <div className="mus-hint">Doble toque: barra y canciones · el botón SION tiene todos los controles</div>}
 
-    {finder && !tv && <SongFinder onPick={openExtra} onClose={() => setFinder(false)} />}
-    {paused && !tv && <div className="mus-paused"><Pause size={15} /><span>En pausa · la proyección va por <b>{liveTitle || '—'}</b>{liveLabel ? ` (${liveLabel})` : ''}{extra ? <> · estás viendo <b>{extra.title}</b> del cancionero</> : null}</span>
-      <button className="btn sm" onClick={online}><Play size={14} /> Volver en línea</button></div>}
+    {listOpen && !tv && <SongList songs={setlist?.songs || []} shown={extra ? -1 : shown} live={liveSong} what={pos?.what} shifts={shifts}
+      onPick={i => { pick(i); setListOpen(false); }} onClose={() => setListOpen(false)} />}
 
     <main className="mus-body" ref={bodyRef} onClick={onTap}>
       {!groupId && sessions && <div className="mus-wait"><Guitar size={36} /><b>No pertenecés a ningún grupo todavía</b></div>}
@@ -246,8 +258,9 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
           {paused ? <Play size={18} /> : <Pause size={18} />}<span><b>{paused ? 'Volver en línea' : 'Pausa'}</b><small>{paused ? 'seguir otra vez la proyección' : 'mirar otra canción sin que te muevan'}</small></span></button>}
         {voiceSupported() && <button className={`fab-item ${auto ? 'on auto' : ''}`} onClick={() => setAuto(a => !a)}>
           <Mic size={18} /><span><b>Auto {auto ? '· activado' : ''}</b><small>{auto ? (autoState === 'listening' ? 'escuchando: la letra sigue lo que se canta' : 'encendiendo el micrófono…') : 'la letra avanza sola con tu voz'}</small></span></button>}
-        <button className={`fab-item ${finder ? 'on' : ''}`} onClick={() => { setFinder(f => !f); setFabOpen(false); }}>
-          <Search size={18} /><span><b>Buscar canción</b><small>en el cancionero (queda en pausa)</small></span></button>
+        {setlist?.songs?.length > 0 && <button className={`fab-item ${listOpen ? 'on' : ''}`} onClick={() => { setListOpen(true); setFabOpen(false); }}>
+          <ListMusic size={18} /><span><b>Lista de canciones</b><small>{setlist.songs.length} {setlist.songs.length === 1 ? 'canción' : 'canciones'} en orden{setlist.title ? ` · ${setlist.title}` : ''}</small></span></button>}
+        {sessions?.length > 1 && <label className="fab-group"><span>Grupo</span><select value={groupId || ''} onChange={e => { manual.current = true; setGroupId(e.target.value); setFabOpen(false); }}>{sessions.map(x => <option key={x.group_id} value={x.group_id}>{x.group_name}{x.active ? ' · proyectando' : ''}</option>)}</select></label>}
         <div className="fab-row"><span>Tono</span><button onClick={() => setShift(-1)} title="Bajar medio tono"><Minus size={16} /></button>
           <b>{key || '—'}{shift ? <small> ({shift > 6 ? shift - 12 : `+${shift}`})</small> : null}</b><button onClick={() => setShift(1)} title="Subir medio tono"><Plus size={16} /></button></div>
         <div className="fab-row"><span>Letra</span><button onClick={() => setSize(v => Math.max(12, v - 2))} title="Letra más chica"><Type size={13} /></button>
@@ -266,19 +279,20 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   </div>;
 }
 
-const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-/** Buscar cualquier canción del cancionero (de los grupos del músico) sin cortar la proyección. */
-function SongFinder({ onPick, onClose }){
-  const [all, setAll] = useState(null);
-  const [q, setQ] = useState('');
-  useEffect(() => { api('/songs').then(d => setAll(d.items || [])).catch(() => setAll([])); }, []);
-  const items = useMemo(() => (all || []).filter(s => !q || norm(`${s.title} ${s.author} ${s.group_name}`).includes(norm(q))).slice(0, 40), [all, q]);
-  return <div className="mus-finder">
-    <div className="mus-finder-bar"><Search size={15} /><input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar canción, autor o grupo…" />
-      <button className="icon-btn dark" onClick={onClose} title="Cerrar"><X size={15} /></button></div>
-    <div className="mus-finder-list">{!all ? <Loader2 className="spin" size={16} /> : items.length ? items.map(s => <button key={s.id} onClick={() => onPick(s.id)}>
-      <b>{s.title}</b><small>{[s.author, s.original_key && `Tono ${s.original_key}`, s.group_name].filter(Boolean).join(' · ')}</small></button>)
-      : <small className="muted">No se encontraron canciones.</small>}</div>
-    <small className="muted">Al abrir una canción quedás en pausa; «En línea» te devuelve a la proyección.</small>
+/** El repertorio del culto, en orden, para ver qué se toca: tocar una canción la abre (en pausa si no es la que se proyecta). */
+function SongList({ songs, shown, live, what, shifts, onPick, onClose }){
+  useEffect(() => { const esc = e => e.key === 'Escape' && onClose(); document.addEventListener('keydown', esc); return () => document.removeEventListener('keydown', esc); }, []);
+  return <div className="mus-sheet-bg" onClick={onClose}>
+    <div className="mus-sheet" onClick={e => e.stopPropagation()}>
+      <div className="mus-sheet-head"><ListMusic size={18} /><b>Lista de canciones</b><button className="mus-sheet-x" onClick={onClose} title="Cerrar"><X size={18} /></button></div>
+      <div className="mus-sheet-list">{songs.map((s, i) => {
+        const k = s.original_key ? transposeChord(s.original_key, shifts[s.id] || 0) : '';
+        return <button key={s.id} className={`${i === shown ? 'on' : ''} ${i === live ? 'live' : ''}`} onClick={() => onPick(i)}>
+          <span className="n">{i + 1}</span>
+          <span className="t"><b>{s.title}</b><small>{[s.author, i === live ? (what === 'cancion' ? 'se está proyectando' : 'sigue en el proyector') : null].filter(Boolean).join(' · ')}</small></span>
+          {k && <em>{k}</em>}{i === live && <i className="dot" />}
+        </button>;
+      })}</div>
+    </div>
   </div>;
 }

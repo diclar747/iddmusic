@@ -404,7 +404,7 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .mus.tv .mus-head h1{font-size:3vw}.mus.tv .mus-meta{font-size:1.5vw;margin-bottom:1.2vw}
 .mus.tv .chart{column-count:2;column-gap:4vw}
 .mus.tv .mus-next{font-size:1.4vw;margin-top:1vw}
-@media (max-width:700px){.mus-setlist{top:96px}.mus-body{padding:12px 10px 40vh}}
+@media (max-width:700px){.mus-body{padding:12px 10px 40vh}}
 .seg-toggle{display:flex;background:#0b1422;border:1px solid #33445a;border-radius:9px;padding:3px;gap:3px;margin:6px 0}
 .seg-toggle button{flex:1;background:none;border:0;color:#cfd8e4;border-radius:7px;padding:6px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg-toggle button.on{background:var(--gold-2);color:#1b2a3d;font-weight:700}
@@ -444,7 +444,7 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .live-warn{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#f2c14e1a;border:1px solid #f2c14e55;color:#f6e3b0;font-size:13.5px;max-width:min(100%,900px)}
 
 /* Músicos en pantalla completa: barra y fila de canciones escondidas; doble toque las muestra un momento */
-.mus-top{display:contents}
+.mus-top{position:sticky;top:0;z-index:20;background:#0b111aF2;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 6px 18px #0006}
 .mus.immersive .mus-top{display:block;position:fixed;top:0;left:0;right:0;z-index:30;transform:translateY(-105%);transition:transform .25s ease;box-shadow:0 10px 30px #0008}
 .mus.immersive.bars .mus-top{transform:none}
 .mus.immersive .mus-top .mus-bar,.mus.immersive .mus-top .mus-setlist{position:static}
@@ -502,3 +502,51 @@ button.mus-status{border:0;font:inherit;cursor:pointer}
 @keyframes fabItem{from{opacity:0;transform:translateY(8px)}}
 @keyframes micPulse{50%{transform:scale(1.18);opacity:.75}}
 @media (prefers-reduced-motion:reduce){.fab-btn::before,.fab-badge.mic,.mus-auto-chip svg{animation:none}}
+
+/* ---- Músicos: barra de arriba (fija), pestañas del repertorio y aviso de pausa ---- */
+.mus-top .mus-bar{position:static;flex-wrap:nowrap;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));border-bottom:0;background:none}
+.mus-back{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#e8eef7;background:#ffffff10;text-decoration:none}
+.mus-logo{flex:none;width:30px;height:30px;object-fit:contain}
+.mus-top .mus-title{flex:1;min-width:0;line-height:1.15}
+.mus-top .mus-title b{font-size:16px;color:#fff;letter-spacing:.2px}
+.mus-top .mus-title small{font-size:12.5px;color:#e7c77a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-top .mus-status{flex:none;white-space:nowrap;font-size:12.5px;padding:6px 11px}
+.mus-top .mus-auto-chip{flex:none}
+.mus-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 10px;scroll-snap-type:x proximity;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  -webkit-mask:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 18px),transparent);mask:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 18px),transparent)}
+.mus-tabs::-webkit-scrollbar{display:none}
+.mus-tab{flex:none;scroll-snap-align:center;display:flex;align-items:center;gap:7px;max-width:min(62vw,260px);height:36px;padding:0 12px 0 5px;border-radius:999px;
+  border:1px solid #ffffff1c;background:#ffffff0b;color:#cfd8e4;font:inherit;font-size:13.5px;cursor:pointer;transition:background .2s,border-color .2s,color .2s}
+.mus-tab .n{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#ffffff14;color:#9fb0c6;font-size:12px;font-weight:700}
+.mus-tab .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-tab .dot{flex:none;width:8px;height:8px;border-radius:50%;background:#3ecf8e;box-shadow:0 0 0 3px #3ecf8e33;animation:micPulse 1.6s ease-in-out infinite}
+.mus-tab.live .n{background:#3ecf8e;color:#06281a}
+.mus-tab.on{background:linear-gradient(135deg,#e7c77a,#c9a04e);border-color:transparent;color:#1b2a3d;font-weight:700}
+.mus-tab.on .n{background:#1b2a3d;color:#e7c77a}.mus-tab.on.live .n{background:#06281a;color:#3ecf8e}
+.mus-pausebar{display:flex;align-items:center;gap:8px;margin:0 12px 10px;padding:6px 6px 6px 12px;border-radius:12px;background:#f2c14e17;border:1px solid #f2c14e40;color:#f6e3b0;font-size:13px}
+.mus-pausebar > svg{flex:none;color:#f2c14e}
+.mus-pausebar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mus-pausebar b{color:#fff}.mus-pausebar em{color:#c9b98a;font-style:normal}
+.mus-pausebar button{flex:none;display:inline-flex;align-items:center;gap:5px;border:0;border-radius:9px;padding:7px 12px;background:#3ecf8e;color:#06281a;font:inherit;font-weight:700;font-size:13px;cursor:pointer}
+.mus .chart-sec,.mus .cl{scroll-margin-top:calc(var(--mus-top,110px) + 10px)}
+.fab-group{display:grid;grid-template-columns:52px 1fr;align-items:center;gap:6px;background:#ffffff0a;border-radius:14px;padding:6px 8px}
+.fab-group span{color:#8fa0b6;font-size:12.5px;padding-left:4px}
+.fab-group select{background:#ffffff12;color:#fff;border:0;border-radius:10px;height:38px;padding:0 10px;font:inherit;font-size:14px}
+
+/* Lista de canciones (hoja que sube desde abajo) */
+.mus-sheet-bg{position:fixed;inset:0;z-index:70;background:#0009;display:flex;align-items:flex-end;justify-content:center;animation:sheetBg .2s ease}
+.mus-sheet{width:min(100%,560px);max-height:78vh;display:flex;flex-direction:column;background:linear-gradient(180deg,#18283f,#0d1726);border:1px solid #e7c77a33;border-bottom:0;
+  border-radius:22px 22px 0 0;box-shadow:0 -14px 40px #000a;padding-bottom:env(safe-area-inset-bottom);animation:sheetUp .28s cubic-bezier(.3,1.2,.5,1)}
+.mus-sheet::before{content:'';width:42px;height:5px;border-radius:9px;background:#ffffff33;margin:8px auto 0}
+.mus-sheet-head{display:flex;align-items:center;gap:10px;padding:10px 16px 12px;color:#e7c77a;border-bottom:1px solid #ffffff12}
+.mus-sheet-head b{flex:1;font-size:16px;color:#fff}
+.mus-sheet-x{border:0;background:#ffffff12;color:#e8eef7;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer}
+.mus-sheet-list{overflow:auto;padding:8px 10px 14px;display:grid;gap:6px}
+.mus-sheet-list button{display:flex;align-items:center;gap:12px;text-align:left;border:1px solid transparent;background:#ffffff09;color:#e8eef7;border-radius:14px;padding:10px 12px;font:inherit;cursor:pointer}
+.mus-sheet-list .n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#ffffff14;color:#9fb0c6;font-weight:700;font-size:13px}
+.mus-sheet-list .t{flex:1;min-width:0;display:grid}.mus-sheet-list .t b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mus-sheet-list .t small{color:#8fa0b6;font-size:12px}
+.mus-sheet-list em{font-style:normal;font-weight:800;color:#ffb27a}
+.mus-sheet-list .dot{flex:none;width:9px;height:9px;border-radius:50%;background:#3ecf8e;box-shadow:0 0 0 3px #3ecf8e33}
+.mus-sheet-list button.live .n{background:#3ecf8e;color:#06281a}.mus-sheet-list button.live .t small{color:#7ff0bd}
+.mus-sheet-list button.on{border-color:#e7c77a88;background:#e7c77a1c}
+@keyframes sheetUp{from{transform:translateY(40%);opacity:.4}}
+@keyframes sheetBg{from{opacity:0}}
