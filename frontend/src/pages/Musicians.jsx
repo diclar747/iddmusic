@@ -117,7 +117,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const liveSongObj = setlist?.songs?.[liveSong];
   const liveKey = liveSongObj?.original_key ? transposeChord(liveSongObj.original_key, shifts[liveSongObj.id] || 0) : null;
   const onScreen = !paused && !extra && !!pos?.what && pos.what !== 'cancion';
-  // En Auto manda la voz (palabra por palabra); la estrofa que marca el proyectista no se pinta.
+  // En Auto manda la voz; la estrofa que marca el proyectista no se pinta.
   const flat = useMemo(() => songWords(sections), [sections]);
   const activeSec = auto ? -1 : projSec;
   const flatRef = useRef(flat); flatRef.current = flat;
@@ -157,16 +157,18 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   }, [auto]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 7000); return () => clearTimeout(t); }, [note]);
   const sungLine = auto && sung >= 0 ? flat[sung] : null;   // { sec, line, k }: línea y palabra que se cantan
-  // La pantalla no se mueve mientras se canta la misma estrofa: cuando empieza otra, esa estrofa sube arriba.
-  // Solo si la línea que se canta quedó abajo de todo (estrofa larga en un teléfono) se corre lo justo.
-  const lastSec = useRef(-1);
+  // Scroll automático, sin marcas: cuando la línea que se canta pasa de la mitad de la pantalla, la letra sube
+  // despacio y la deja arriba (se ve lo que sigue). Solo hacia adelante; si se vuelve a empezar, vuelve arriba.
+  const lastLine = useRef(null);
   useEffect(() => {
-    if (!sungLine || onScreen) { if (!sungLine) lastSec.current = -1; return; }
+    if (!sungLine || onScreen) { if (!sungLine) lastLine.current = null; return; }
     const el = bodyRef.current?.querySelector('.cl.sung'); if (!el) return;
-    const sec = el.closest('.chart-sec');
-    if (sungLine.sec !== lastSec.current) { lastSec.current = sungLine.sec; sec?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    const r = el.getBoundingClientRect(), topBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mus-top')) || 0;
-    if (r.bottom > window.innerHeight - 24 || r.top < topBar) window.scrollTo({ top: window.scrollY + r.top - topBar - window.innerHeight * 0.2, behavior: 'smooth' });
+    const prev = lastLine.current, back = prev && (sungLine.sec < prev.sec || (sungLine.sec === prev.sec && sungLine.line < prev.line));
+    lastLine.current = { sec: sungLine.sec, line: sungLine.line };
+    const r = el.getBoundingClientRect();
+    const topBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mus-top')) || 0;
+    const room = window.innerHeight - topBar;
+    if (back || r.top > topBar + room * 0.5 || r.top < topBar) window.scrollTo({ top: Math.max(0, window.scrollY + r.top - topBar - room * 0.15), behavior: 'smooth' });
   }, [sungLine?.sec, sungLine?.line]);
   useEffect(() => { if (!fab) return; const t = setTimeout(() => { setFab(false); setFabOpen(false); }, fabOpen ? 12000 : 5000); return () => clearTimeout(t); }, [fab, fabOpen, fabTick]);
   const poke = () => { setFab(true); setFabTick(t => t + 1); };
