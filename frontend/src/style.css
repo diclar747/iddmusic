@@ -555,8 +555,9 @@ button.mus-status{border:0;font:inherit;cursor:pointer}
 .fab-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .fab-grid small{line-height:1.15;text-align:center}
 
-/* Modo Auto: las palabras ya cantadas de la línea actual en verde (sin subrayar) */
-.mus .cl.sung .wd .lyr,.mus .cl.sung .pw{transition:color .25s}
-.mus .cl.sung .wd.done .lyr,.mus .cl.sung .pw.done{color:#4fe3a1;text-shadow:0 0 12px #3ecf8e55}
+/* Modo Auto: la línea que se canta, entera en verde */
+.mus .cl{transition:background .3s,color .3s}
+.mus .cl.sung{color:#4fe3a1;background:#3ecf8e17;border-radius:8px;box-shadow:-8px 0 0 #3ecf8e17,8px 0 0 #3ecf8e17}
+.mus .cl.sung .lyr{color:#4fe3a1;text-shadow:0 0 12px #3ecf8e44}
 .mus.auto .chart-sec{background:none;border-left-color:transparent}
 .mus .cl{transition:opacity .3s}
