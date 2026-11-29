@@ -60,7 +60,7 @@ r.put('/:gid', async (req, res) => {
   const prevPos = s.pos, prevOwner = s.owner;
   if (setlist !== undefined) {
     if (setlist && (!Array.isArray(setlist.songs) || setlist.songs.length > 60)) throw bad('Repertorio inválido');
-    s.setlist = setlist; broadcast(s, 'setlist', setlist);
+    s.setlist = setlist; s.setlistFrom = from; broadcast(s, 'setlist', setlist);
   }
   s.by = req.user.fullName || req.user.email || ''; s.updatedAt = now;
   if (from) { s.owner = from; s.ownerAt = now; }
@@ -76,8 +76,9 @@ r.put('/:gid', async (req, res) => {
     const t = s.setlist?.songs?.find(x => x.id === pos.songId)?.title || s.setlist?.songs?.[pos.song]?.title || `canción ${(pos.song ?? 0) + 1}`;
     log(gid, `${who} → ${pos.what === 'cancion' ? t : pos.what} · ${s.clients.size} músicos conectados`);
   }
-  // needSetlist: el servidor no tiene el repertorio (se reinició); el presentador lo vuelve a mandar.
-  res.json({ ok: true, owner: true, listeners: s.clients.size, needSetlist: !s.setlist });
+  // needSetlist: el servidor no tiene el repertorio (se reinició) o el que tiene es de otra pantalla (esta tomó el
+  // control cambiando de canción): el presentador manda el suyo, si no los músicos verían otra lista.
+  res.json({ ok: true, owner: true, listeners: s.clients.size, needSetlist: !s.setlist || (!!from && s.setlistFrom !== from) });
 });
 
 /** Termina la sesión en vivo del grupo. */

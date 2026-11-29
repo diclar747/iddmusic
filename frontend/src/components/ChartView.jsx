@@ -34,16 +34,17 @@ function words(segs){
 }
 
 /** Muestra letra con acordes encima (o solo letra si showChords=false). */
-export default function ChartView({ sections, showChords = true, fontSize = 17, activeSec = -1 }){
+export default function ChartView({ sections, showChords = true, fontSize = 17, activeSec = -1, activeLine = null }){
   if (!sections?.length) return <div className="empty small">Todavía no hay letra cargada.</div>;
   return <div className="chart" style={{ fontSize }}>
     {sections.map((s, i) => <section key={i} className={`chart-sec t-${s.type} ${i === activeSec ? 'live' : ''}`}>
       {s.label && <div className="sec-label">{s.label}</div>}
       {(s.lines || []).map((l, j) => {
         const onlyChords = !(l.text || '').trim();
-        if (!showChords) return onlyChords ? null : <div key={j} className="cl">{l.text}</div>;
+        const sung = activeLine && activeLine.sec === i && activeLine.line === j ? 'sung' : '';
+        if (!showChords) return onlyChords ? null : <div key={j} className={`cl ${sung}`}>{l.text}</div>;
         const has = l.chords?.length > 0;
-        return <div key={j} className={`cl ${onlyChords ? 'only-chords' : ''} ${has ? 'has-chords' : ''}`}>
+        return <div key={j} className={`cl ${onlyChords ? 'only-chords' : ''} ${has ? 'has-chords' : ''} ${sung}`}>
           {words(segments(l)).map((w, k) => <span key={k} className="wd">{w.map((seg, m) => <span key={m} className="seg">
             {has && <b className="chord">{seg.chord || ' '}</b>}
             <span className="lyr">{seg.text || (seg.chord ? '  ' : '')}</span>

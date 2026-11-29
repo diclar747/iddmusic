@@ -452,3 +452,53 @@ textarea.mono:focus{border-color:#7aa2d6;box-shadow:0 0 0 3px #7aa2d633}
 .mus-hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:31;background:#000c;color:#fff;padding:9px 16px;border-radius:99px;font-size:14px;pointer-events:none;animation:slidein .3s ease;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 .live-group{background:#1a2433;color:#fff;border:1px solid #3ecf8e66;border-radius:7px;padding:2px 6px;font:inherit;font-size:12.5px;font-weight:700}
 .live-mus b.plain{color:#e6ecf4}
+
+/* ---- Músicos: modo Auto (la letra sigue la voz) y botón flotante SION ---- */
+button.mus-status{border:0;font:inherit;cursor:pointer}
+.mus-auto-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid #3ecf8e66;background:#3ecf8e1f;color:#7ff0bd;border-radius:999px;padding:4px 10px;font-family:inherit;font-weight:600;font-size:12px;line-height:1;cursor:pointer}
+.mus-auto-chip.listening svg{animation:micPulse 1.4s ease-in-out infinite}
+.mus .cl.sung{background:linear-gradient(90deg,#3ecf8e2e,#3ecf8e08);border-radius:8px;box-shadow:-4px 0 0 #3ecf8e;margin-left:-6px;padding-left:6px;transition:background .25s}
+.mus.auto .chart-sec.live .sec-label::after{content:' ● cantando'}
+.mus-note{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:60;max-width:min(92vw,460px);background:#1b2433f2;color:#fff;border:1px solid #ffffff22;border-radius:12px;padding:10px 14px;font-size:14px;box-shadow:0 10px 30px #0009}
+
+.mus-fab{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:12px;
+  opacity:0;transform:translateY(14px) scale(.85);pointer-events:none;transition:opacity .3s ease,transform .3s cubic-bezier(.3,1.4,.5,1)}
+.mus-fab.show{opacity:1;transform:none;pointer-events:auto}
+.fab-btn{position:relative;width:62px;height:62px;border-radius:50%;border:0;padding:0;cursor:pointer;display:grid;place-items:center;
+  background:radial-gradient(circle at 35% 30%,#2b4a75,#0d1d33 70%);box-shadow:0 10px 28px #000a,0 0 0 2px #e7c77a,0 0 22px #e7c77a55;transition:transform .2s,box-shadow .3s}
+.fab-btn::before{content:'';position:absolute;inset:-5px;border-radius:50%;background:conic-gradient(from 0deg,#e7c77a00,#e7c77a,#b58a36,#e7c77a00 70%);
+  -webkit-mask:radial-gradient(circle,transparent 31px,#000 32px);mask:radial-gradient(circle,transparent 31px,#000 32px);animation:fabSpin 4s linear infinite;opacity:.8}
+.fab-btn img{width:40px;height:40px;object-fit:contain;filter:drop-shadow(0 2px 4px #0008);transition:transform .35s}
+.fab-btn:active{transform:scale(.93)}
+.mus-fab.open .fab-btn img{transform:rotate(-14deg) scale(.9)}
+.mus-fab.listening .fab-btn{box-shadow:0 10px 28px #000a,0 0 0 2px #3ecf8e,0 0 26px #3ecf8e88}
+.mus-fab.listening .fab-btn::before{background:conic-gradient(from 0deg,#3ecf8e00,#3ecf8e,#1f9e70,#3ecf8e00 70%)}
+.fab-badge{position:absolute;top:-2px;right:-2px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:#e7c77a;color:#1b2a3d;box-shadow:0 2px 6px #0008}
+.fab-badge.mic{background:#3ecf8e;color:#06281a;animation:micPulse 1.4s ease-in-out infinite}
+.fab-menu{width:min(86vw,300px);max-height:calc(100vh - 120px);overflow:auto;display:grid;gap:6px;padding:12px;border-radius:20px;
+  background:linear-gradient(160deg,#1a2c46f2,#0b1422f5);border:1px solid #e7c77a40;box-shadow:0 20px 50px #000c;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  transform-origin:bottom right;animation:fabMenu .28s cubic-bezier(.3,1.3,.5,1)}
+.fab-menu > *{animation:fabItem .3s ease both}
+.fab-menu > *:nth-child(2){animation-delay:.03s}.fab-menu > *:nth-child(3){animation-delay:.06s}.fab-menu > *:nth-child(4){animation-delay:.09s}
+.fab-menu > *:nth-child(5){animation-delay:.12s}.fab-menu > *:nth-child(6){animation-delay:.15s}.fab-menu > *:nth-child(7){animation-delay:.18s}
+.fab-head{display:flex;align-items:center;gap:10px;padding:2px 4px 8px;border-bottom:1px solid #ffffff14;margin-bottom:2px}
+.fab-head img{width:30px;height:30px}.fab-head span{display:grid}.fab-head b{color:#e7c77a;font-size:15px;letter-spacing:.3px}.fab-head small{color:#8fa0b6;font-size:12px}
+.fab-item{display:flex;align-items:center;gap:12px;text-align:left;width:100%;border:1px solid transparent;background:#ffffff0a;color:#e8eef7;border-radius:14px;padding:10px 12px;font:inherit;cursor:pointer;transition:background .2s,border-color .2s}
+.fab-item:hover{background:#ffffff14}
+.fab-item svg{flex:none;color:#e7c77a}
+.fab-item span{display:grid;gap:1px;min-width:0}.fab-item b{font-size:14.5px}.fab-item small{color:#8fa0b6;font-size:12px}
+.fab-item.on{border-color:#e7c77a66;background:#e7c77a1a}
+.fab-item.on.auto{border-color:#3ecf8e88;background:#3ecf8e1c}.fab-item.on.auto svg{color:#3ecf8e;animation:micPulse 1.4s ease-in-out infinite}
+.fab-row{display:grid;grid-template-columns:52px 42px 1fr 42px;align-items:center;gap:6px;background:#ffffff0a;border-radius:14px;padding:6px 8px}
+.fab-row > span{color:#8fa0b6;font-size:12.5px;padding-left:4px}
+.fab-row > b{text-align:center;color:#ffb27a;font-size:17px}.fab-row > b small{color:#8fa0b6;font-size:11px}
+.fab-row button,.fab-grid button{border:0;background:#ffffff12;color:#e8eef7;border-radius:11px;height:38px;display:grid;place-items:center;cursor:pointer}
+.fab-row button:active,.fab-grid button:active{transform:scale(.94)}
+.fab-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px}
+.fab-grid button{height:auto;padding:9px 4px;gap:4px;font:inherit}.fab-grid small{font-size:11px;color:#b6c3d4}
+.fab-grid button.on{background:#e7c77a;color:#1b2a3d}.fab-grid button.on small{color:#1b2a3d}
+@keyframes fabSpin{to{transform:rotate(360deg)}}
+@keyframes fabMenu{from{opacity:0;transform:translateY(12px) scale(.9)}}
+@keyframes fabItem{from{opacity:0;transform:translateY(8px)}}
+@keyframes micPulse{50%{transform:scale(1.18);opacity:.75}}
+@media (prefers-reduced-motion:reduce){.fab-btn::before,.fab-badge.mic,.mus-auto-chip svg{animation:none}}

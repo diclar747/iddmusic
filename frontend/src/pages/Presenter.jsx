@@ -225,6 +225,15 @@ export default function Presenter({ kind, id, query }){
   }, [kind, hintDone, groups.length, liveGroup]);
   const [liveInfo, setLiveInfo] = useState(null);   // { owner, by, listeners } según la última respuesta del servidor
   const liveReply = r => { if (r) setLiveInfo({ owner: r.owner !== false, by: r.by || '', listeners: r.listeners ?? 0 }); return r; };
+  // Si el servidor no tiene el repertorio de esta pantalla (recién tomó el control, o se reinició), se manda ya.
+  const resend = useRef(0);
+  const ensureSetlist = (gid, r) => {
+    if (r?.owner !== false && r?.needSetlist && publishedRef.current.setlist && Date.now() - resend.current > 1500) {
+      resend.current = Date.now();
+      publishLive(gid, { setlist: publishedRef.current.setlist, pos: publishedRef.current.pos, from: PRESENTER_ID }).then(liveReply);
+    }
+    return r;
+  };
   const firstPub = useRef({ pos: true, setlist: true });
   // Los músicos reciben los acordes en el TONO DEL CULTO (el que eligieron en el repertorio), no en el original.
   const setlistBody = useMemo(() => songs && { title, songs: songs.map(s => {
@@ -255,7 +264,7 @@ export default function Presenter({ kind, id, query }){
   useEffect(() => {
     if (!liveGroup || !songs) return;
     const take = !firstPub.current.pos; firstPub.current.pos = false;
-    publishLive(liveGroup, { pos: posBody, from: PRESENTER_ID, take }).then(liveReply);
+    publishLive(liveGroup, { pos: posBody, from: PRESENTER_ID, take }).then(liveReply).then(r => ensureSetlist(liveGroup, r));
   }, [liveGroup, posKey]);
   const takeLive = () => liveGroup && publishLive(liveGroup, { setlist: publishedRef.current.setlist, pos: publishedRef.current.pos, from: PRESENTER_ID, take: true }).then(liveReply);
   useEffect(() => {
@@ -263,8 +272,7 @@ export default function Presenter({ kind, id, query }){
     musicCast.setInit({ type: 'live', groupId: liveGroup });
     // Latido cada 15 s con la posición; si el servidor se reinició (perdió el repertorio) lo pide y se reenvía.
     const t = setInterval(async () => {
-      const r = liveReply(await publishLive(liveGroup, { pos: publishedRef.current.pos, from: PRESENTER_ID }));
-      if (r?.needSetlist && publishedRef.current.setlist) publishLive(liveGroup, { setlist: publishedRef.current.setlist, pos: publishedRef.current.pos, from: PRESENTER_ID }).then(liveReply);
+      ensureSetlist(liveGroup, liveReply(await publishLive(liveGroup, { pos: publishedRef.current.pos, from: PRESENTER_ID })));
     }, 15000);
     return () => { clearInterval(t); publishLive(liveGroup, { pos: { ...publishedRef.current.pos, what: 'espera' }, from: PRESENTER_ID }); };
   }, [liveGroup]);
