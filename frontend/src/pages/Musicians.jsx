@@ -9,7 +9,7 @@ import Stage from '../components/Stage.jsx';
 import { useChurch } from '../components/TopBar.jsx';
 import { churchStage } from '../lib/standby.js';
 import { SION_MARK } from '../lib/brand.js';
-import { voiceSupported, lyricLines, findLine, listen } from '../lib/voiceFollow.js';
+import { voiceSupported, songWords, followWords, listen } from '../lib/voiceFollow.js';
 
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } };
@@ -117,14 +117,15 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const liveSongObj = setlist?.songs?.[liveSong];
   const liveKey = liveSongObj?.original_key ? transposeChord(liveSongObj.original_key, shifts[liveSongObj.id] || 0) : null;
   const onScreen = !paused && !extra && !!pos?.what && pos.what !== 'cancion';
-  const lines = useMemo(() => lyricLines(sections), [sections]);
-  const activeSec = auto && sung >= 0 && lines[sung] ? lines[sung].sec : projSec;
-  const linesRef = useRef(lines); linesRef.current = lines;
+  // En Auto manda la voz (palabra por palabra); la estrofa que marca el proyectista no se pinta.
+  const flat = useMemo(() => songWords(sections), [sections]);
+  const activeSec = auto ? -1 : projSec;
+  const flatRef = useRef(flat); flatRef.current = flat;
   useEffect(() => { setSung(-1); }, [song?.id]);
   useEffect(() => {
     if (!auto) { setAutoState('off'); return; }
     return listen({
-      onText: t => setSung(cur => { const i = findLine(linesRef.current, t, cur); return i >= 0 ? i : cur; }),
+      onText: t => setSung(cur => followWords(flatRef.current, t, cur)),
       onState: st => {
         setAutoState(st);
         if (st === 'denied' || st === 'unsupported' || st === 'error') {
@@ -137,8 +138,14 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     });
   }, [auto]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 7000); return () => clearTimeout(t); }, [note]);
-  const sungLine = auto && sung >= 0 ? lines[sung] : null;
-  useEffect(() => { if (sungLine && !onScreen) bodyRef.current?.querySelector('.cl.sung')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [sung, sungLine?.sec]);
+  const sungLine = auto && sung >= 0 ? flat[sung] : null;   // { sec, line, k }: línea y palabra que se cantan
+  // Baja despacio, una línea por vez: la línea que se canta queda a un tercio de la pantalla (se ve lo que sigue).
+  useEffect(() => {
+    if (!sungLine || onScreen) return;
+    const el = bodyRef.current?.querySelector('.cl.sung'); if (!el) return;
+    const top = el.getBoundingClientRect().top, want = window.innerHeight * 0.34;
+    if (Math.abs(top - want) > 24) window.scrollTo({ top: window.scrollY + top - want, behavior: 'smooth' });
+  }, [sungLine?.sec, sungLine?.line]);
   useEffect(() => { if (!fab) return; const t = setTimeout(() => { setFab(false); setFabOpen(false); }, fabOpen ? 12000 : 5000); return () => clearTimeout(t); }, [fab, fabOpen, fabTick]);
   const poke = () => { setFab(true); setFabTick(t => t + 1); };
   // Alto de la barra fija de arriba: la letra que sube a la vista queda debajo de ella, no tapada.
@@ -155,7 +162,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const scrollTop = () => { bodyRef.current?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); };
   const lastShown = useRef(null);
   useEffect(() => {
-    if (paused || onScreen || (auto && sung >= 0)) return;
+    if (paused || onScreen || auto) return;
     const changed = lastShown.current !== `${shown}`; lastShown.current = `${shown}`;
     const el = bodyRef.current?.querySelector('.chart-sec.live');
     if (!el || activeSec <= 0 || pos?.slideKind === 'title') { if (changed || activeSec <= 0) scrollTop(); return; }

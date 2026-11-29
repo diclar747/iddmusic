@@ -556,3 +556,11 @@ button.mus-status{border:0;font:inherit;cursor:pointer}
 .fab-item span,.fab-item small{overflow:hidden;text-overflow:ellipsis}
 .fab-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .fab-grid small{line-height:1.15;text-align:center}
+
+/* Modo Auto: solo la línea que se canta, con las palabras ya cantadas en verde y la actual subrayada */
+.mus.auto .chart-sec{background:none;border-left-color:transparent}
+.mus .cl{transition:opacity .3s}
+.mus.auto .cl.sung{background:#3ecf8e14;box-shadow:-3px 0 0 #3ecf8e}
+.mus .cl.sung .wd .lyr,.mus .cl.sung .pw{transition:color .2s}
+.mus .cl.sung .wd.done .lyr,.mus .cl.sung .pw.done{color:#7ff0bd}
+.mus .cl.sung .wd.now .lyr,.mus .cl.sung .pw.now{color:#fff;text-decoration:underline 3px #3ecf8e;text-underline-offset:5px}

@@ -4,8 +4,9 @@
 const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 export const voiceSupported = () => !!Rec;
 
-const words = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  .replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/).filter(Boolean);
+// Palabras normalizadas: sin tildes ni signos; «pos-tra-re» (sílabas separadas para cantar) es una sola palabra.
+export const words = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/[-'’]/g, '').replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/).filter(Boolean);
 
 // Dos palabras «suenan igual» si son iguales, una empieza con la otra (≥4 letras) o difieren en una letra.
 function same(a, b){
@@ -19,44 +20,6 @@ function same(a, b){
     if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
   }
   return diff + (a.length - i) + (b.length - j) <= 1;
-}
-
-// Palabras escuchadas que aparecen en el mismo orden dentro de la línea (subsecuencia común más larga).
-function common(heard, target){
-  const m = heard.length, n = target.length;
-  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
-    dp[i][j] = same(heard[i - 1], target[j - 1]) ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
-  return dp[m][n];
-}
-
-/** Las líneas con letra de la canción, en orden: [{ sec, line, words }]. */
-export function lyricLines(sections){
-  const out = [];
-  (sections || []).forEach((s, sec) => (s.lines || []).forEach((l, line) => { const w = words(l.text); if (w.length) out.push({ sec, line, words: w }); }));
-  return out;
-}
-
-/**
- * La línea que se está cantando según las últimas palabras escuchadas. Prefiere la actual y las que siguen
- * (un coro repetido sigue en orden), pero si lo cantado coincide claramente con otra parte, salta ahí.
- * Devuelve el índice en `lines` o -1.
- */
-export function findLine(lines, heardText, cur = -1){
-  const heard = words(heardText).slice(-7);
-  if (heard.length < 2 || !lines.length) return -1;
-  let best = -1, bestScore = 0;
-  lines.forEach((l, i) => {
-    // La línea más el final de la anterior: lo escuchado suele empezar en una y terminar en la otra.
-    const target = [...(lines[i - 1]?.words.slice(-3) || []), ...l.words];
-    const hit = common(heard, target);
-    const lastOk = l.words.some(w => same(w, heard[heard.length - 1])) || l.words.some(w => same(w, heard[heard.length - 2]));
-    if (!lastOk || hit < Math.min(3, l.words.length)) return;
-    let score = hit / Math.min(heard.length, target.length);
-    if (cur >= 0) { const d = i - cur; score += d >= 0 && d <= 2 ? 0.25 - d * 0.05 : d < 0 && d >= -1 ? 0.1 : -Math.min(0.2, Math.abs(d) * 0.01); }
-    if (score > bestScore) { bestScore = score; best = i; }
-  });
-  return bestScore >= 0.6 ? best : -1;
 }
 
 /**
@@ -89,4 +52,62 @@ export function listen({ onText, onState }){
   };
   start();
   return () => { stopped = true; try { rec?.abort(); } catch { /* */ } };
+}
+
+/** Todas las palabras de la canción en orden, con su sección, línea y número de palabra dentro de la línea. */
+export function songWords(sections){
+  const out = [];
+  (sections || []).forEach((s, sec) => (s.lines || []).forEach((l, line) => words(l.text).forEach((w, k) => out.push({ w, sec, line, k }))));
+  return out;
+}
+
+// Palabras cortas y muy comunes: solas no alcanzan para saber dónde se está cantando.
+const WEAK = new Set('a al de del la las el lo los y e o u en que me te se mi tu su yo es un una por con para no ya oh'.split(' '));
+
+// Cuántas de las palabras escuchadas coinciden, en orden, con la canción terminando en la palabra `e`
+// (se permiten palabras salteadas o mal reconocidas). Las palabras comunes valen menos.
+function alignAt(flat, heard, e){
+  const from = Math.max(0, e - heard.length - 3);
+  const target = flat.slice(from, e + 1).map(x => x.w);
+  const m = heard.length, n = target.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    dp[i][j] = same(heard[i - 1], target[j - 1]) ? dp[i - 1][j - 1] + (WEAK.has(target[j - 1]) ? 0.4 : 1) : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  return dp[m][n];
+}
+
+/**
+ * Seguimiento palabra por palabra (como karaoke): a partir de la posición actual `p` (índice en `flat`, -1 al
+ * empezar) y lo último que se escuchó, devuelve la nueva posición (la última palabra cantada) o `p` si no se
+ * reconoció nada seguro. Avanza de a poco cerca de donde va; solo salta lejos (volver a empezar, un coro en
+ * otra parte) si lo cantado coincide muy claro.
+ */
+export function followWords(flat, heardText, p = -1){
+  const heard = words(heardText).slice(-6);
+  if (!flat.length || !heard.length) return p;
+  const last = heard[heard.length - 1], prev = heard[heard.length - 2];
+  const anchors = e => same(flat[e].w, last) || (prev && same(flat[e].w, prev));
+  let best = p, bestScore = 0, bestHit = 0;
+  // 1) Cerca: un poco atrás (se repite una palabra) y hasta ~3 líneas adelante.
+  const lo = Math.max(0, p - 4), hi = Math.min(flat.length - 1, p < 0 ? 24 : p + 28);
+  for (let e = lo; e <= hi; e++) {
+    if (!anchors(e)) continue;
+    const hit = alignAt(flat, heard, e);
+    const need = p < 0 ? 2 : (heard.length >= 3 ? 1.8 : 1.4);
+    if (hit < need) continue;
+    const score = hit * 10 - Math.abs(e - Math.max(p, 0)) * (e < p ? 0.8 : 0.25);
+    if (score > bestScore) { bestScore = score; best = e; bestHit = hit; }
+  }
+  // 2) Lejos: solo con una coincidencia clara de varias palabras, y bastante mejor que la de cerca
+  //    (así «al estar ante ti» vuelve al principio y no se queda en otro «ante ti» más cercano).
+  if (heard.length < 4) return bestScore > 0 ? best : p;
+  let far = p, farHit = 0;
+  for (let e = 0; e < flat.length; e++) {
+    if (e >= lo && e <= hi) continue;
+    if (!anchors(e)) continue;
+    const hit = alignAt(flat, heard, e);
+    if (hit >= 3.4 && hit > farHit) { farHit = hit; far = e; }
+  }
+  if (farHit && farHit >= bestHit + 1.2) return far;
+  return bestScore > 0 ? best : p;
 }
