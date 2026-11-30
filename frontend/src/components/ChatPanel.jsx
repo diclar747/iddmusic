@@ -71,16 +71,30 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
   useEffect(() => {
     const vv = window.visualViewport, el = rootRef.current;
     if (!vv || !el || variant === 'side') return;
+    // Al abrir el teclado, Android «empuja» hacia arriba el contenido del chat para mostrar la caja de texto
+    // (aunque tenga overflow:hidden) y el encabezado se va de la pantalla. El chat nunca se desplaza: solo la lista.
+    const pin = () => { if (el.scrollTop) el.scrollTop = 0; if (el.parentElement?.scrollTop) el.parentElement.scrollTop = 0; };
     const fit = () => {
       if (window.innerWidth > 860) { el.classList.remove('vv-fit'); el.style.removeProperty('--vvh'); el.style.removeProperty('--vvt'); return; }
       el.classList.add('vv-fit');
       el.style.setProperty('--vvh', `${vv.height}px`);
       el.style.setProperty('--vvt', `${vv.offsetTop}px`);
+      pin();
       if (stick.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+      requestAnimationFrame(pin);
     };
     fit();
+    const late = () => setTimeout(fit, 350); // el teclado termina de abrirse un instante después del foco
     vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); window.addEventListener('resize', fit);
-    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); window.removeEventListener('resize', fit); el.classList.remove('vv-fit'); };
+    el.addEventListener('scroll', pin); el.addEventListener('focusin', late);
+    // Mientras el chat ocupa la pantalla del teléfono, la página de atrás no se mueve.
+    const html = document.documentElement, prev = html.style.overflow;
+    if (window.innerWidth <= 860) html.style.overflow = 'hidden';
+    return () => {
+      vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); window.removeEventListener('resize', fit);
+      el.removeEventListener('scroll', pin); el.removeEventListener('focusin', late);
+      el.classList.remove('vv-fit'); html.style.overflow = prev;
+    };
   }, [variant]);
   const push = usePushState();
 
@@ -156,7 +170,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
       setMsgs(l => l.some(x => x.id === m.id) ? l : [...l, m]);
       if (body === text) setText('');
       setReply(null); setPanel(null); stick.current = true;
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     } catch (e) { toast(e.message, 'error'); } finally { setSending(false); }
   }
   async function sendPhoto(file){
@@ -219,7 +233,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
       {items.map(it => it.sep ? <div key={it.key} className="ch-sep"><span>{it.sep}</span></div>
         : it.unread ? <div key={it.key} className="ch-unread"><span>Mensajes nuevos</span></div>
         : <Bubble key={it.key} m={it.m} grouped={it.grouped} mine={it.m.user_id === me} gid={gid} me={me} nameOf={nameOf} reactions={data?.reactions || []}
-            menuOpen={menu === it.m.id} setMenu={setMenu} onReply={() => { setReply(it.m); setMenu(null); inputRef.current?.focus(); }}
+            menuOpen={menu === it.m.id} setMenu={setMenu} onReply={() => { setReply(it.m); setMenu(null); inputRef.current?.focus({ preventScroll: true }); }}
             onReact={e => react(it.m, e)} onDelete={(it.m.user_id === me || isLeader) ? () => remove(it.m) : null}
             onCopy={() => { navigator.clipboard?.writeText(it.m.body || ''); setMenu(null); toast('Copiado'); }} onImage={setViewer}
             seen={lastMine?.id === it.m.id ? seenBy : null} />)}
@@ -229,7 +243,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
 
     {panel === 'emoji' && <div className="ch-tray emoji">
       <div className="ch-tabs">{Object.keys(EMOJIS).map(k => <button key={k} className={k === emojiTab ? 'on' : ''} onClick={() => setEmojiTab(k)}>{EMOJIS[k][0]} <span>{k}</span></button>)}</div>
-      <div className="ch-emojis">{EMOJIS[emojiTab].map(e => <button key={e} onClick={() => { setText(t => t + e); inputRef.current?.focus(); }}>{e}</button>)}</div>
+      <div className="ch-emojis">{EMOJIS[emojiTab].map(e => <button key={e} onClick={() => { setText(t => t + e); inputRef.current?.focus({ preventScroll: true }); }}>{e}</button>)}</div>
     </div>}
     {panel === 'quick' && <div className="ch-tray quick">{QUICK.map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}</div>}
     {panel === 'song' && <SongShare songs={songs} onPick={s => send(text, { kind: 'song', song_id: s.id, key: s.key })} />}

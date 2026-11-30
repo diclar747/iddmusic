@@ -192,7 +192,8 @@
 
 /* Teléfono: el chat ocupa exactamente la parte visible (sin el teclado): encabezado fijo arriba, caja de texto
    pegada al teclado, solo los mensajes se desplazan. */
-.chat.vv-fit{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100dvh);z-index:90;border:0!important;border-radius:0;max-width:none!important}
+.chat.vv-fit{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100dvh);z-index:90;border:0!important;border-radius:0;max-width:none!important;overscroll-behavior:none}
+.chat.vv-fit .ch-list{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .mus-chat .chat.vv-fit{z-index:95}
 .chat.vv-fit .ch-head{padding-top:max(10px,env(safe-area-inset-top))}
 .chat.vv-fit .ch-compose{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
