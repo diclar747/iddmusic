@@ -38,7 +38,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [listOpen, setListOpen] = useState(false); // lista del repertorio (desde el botón flotante)
   // Chat del grupo (desde el botón flotante o al tocar la notificación de un mensaje).
   const [chatGid, setChatGid] = useState(null);
-  const unread = useChatUnread();
+  const unread = useChatUnread(tv ? null : groupId, { paused: !!chatGid });
   useOpenChatRequest(gid => { if (!tv) setChatGid(gid); });
   // Pantalla completa: se esconden la barra y la fila de canciones para ver toda la letra; con doble toque
   // (o doble clic) aparecen un momento. En iPhone (sin pantalla completa real) igual se esconden.
@@ -256,6 +256,9 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     </div>}
     {hint && immersive && <div className="mus-hint">Doble toque: barra y canciones · el botón SION tiene todos los controles</div>}
 
+    {unread.peek && !chatGid && !tv && <button className="chat-peek mus-peek" onPointerDown={e => e.stopPropagation()} onClick={() => { setChatGid(unread.peek.group_id); unread.clearPeek(); }}>
+      <span className="chat-peek-av"><MessageCircle size={15} /></span>
+      <span className="chat-peek-t"><b>{unread.peek.user_name}</b><small>{unread.peek.kind === 'image' ? '📷 Foto' : unread.peek.kind === 'song' ? `🎵 ${unread.peek.meta?.title || 'Canción'}` : unread.peek.body}</small></span></button>}
     {chatGid && !tv && <div className="mus-chat" onPointerDown={e => e.stopPropagation()}><ChatPanel gid={chatGid} variant="sheet" songs={setlist?.songs || []} onClose={() => setChatGid(null)} /></div>}
     {listOpen && !tv && <SongList songs={setlist?.songs || []} shown={extra ? -1 : shown} live={liveSong} what={pos?.what} shifts={shifts}
       onPick={i => { pick(i); setListOpen(false); }} onClose={() => setListOpen(false)} />}

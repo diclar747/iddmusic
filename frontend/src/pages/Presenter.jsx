@@ -289,8 +289,8 @@ export default function Presenter({ kind, id, query }){
   const stopCount = () => set({ countUntil: 0, countFrom: 0 });
   const togglePanel = p => setPanel(x => x === p ? null : p);
   // Chat del grupo al costado: el de los músicos que reciben esta proyección (o el del aviso que se tocó).
-  const unread = useChatUnread();
   const [chatGid, setChatGid] = useState(null);
+  const unread = useChatUnread(chatGid || liveGroup, { paused: panel === 'chat' });
   useOpenChatRequest(gid => { setChatGid(gid); setPanel('chat'); });
   const chatGroup = chatGid || liveGroup;
 
@@ -361,7 +361,15 @@ export default function Presenter({ kind, id, query }){
         <button className={`btn ghost-dark ${panel === 'text' ? 'on' : ''}`} onClick={() => togglePanel('text')}><MessageSquareText size={16} /> Texto libre</button>
         <button className={`btn ghost-dark ${panel === 'media' ? 'on' : ''}`} onClick={() => togglePanel('media')}><ImageIcon size={16} /> Imágenes</button>
         <button className={`btn ghost-dark ${panel === 'style' ? 'on' : ''}`} onClick={() => togglePanel('style')}><Palette size={16} /> Plantilla</button>
-        <button className={`btn ghost-dark chat-btn ${panel === 'chat' ? 'on' : ''}`} onClick={() => { setChatGid(null); togglePanel('chat'); }} title="Chat del grupo (músicos y quien proyecta)"><MessageCircle size={16} /> Chat{unread.total > 0 && <em className="nav-badge">{unread.total > 99 ? '99+' : unread.total}</em>}</button>
+        <span className="chat-btn-wrap">
+          <button className={`btn ghost-dark chat-btn ${panel === 'chat' ? 'on' : ''} ${unread.total > 0 && panel !== 'chat' ? 'has-unread' : ''}`} onClick={() => { setChatGid(null); togglePanel('chat'); unread.clearPeek(); }}
+            title={unread.total > 0 ? `${unread.total} ${unread.total === 1 ? 'mensaje nuevo' : 'mensajes nuevos'} en el chat` : 'Chat del grupo (músicos y quien proyecta)'}>
+            <MessageCircle size={16} /> Chat{unread.total > 0 && panel !== 'chat' && <em className="chat-count">{unread.total > 99 ? '99+' : unread.total}</em>}</button>
+          {/* Adelanto del mensaje que acaba de llegar: tocarlo abre el chat. */}
+          {unread.peek && panel !== 'chat' && <button className="chat-peek" onClick={() => { setChatGid(unread.peek.group_id); setPanel('chat'); unread.clearPeek(); }}>
+            <span className="chat-peek-av"><MessageCircle size={15} /></span>
+            <span className="chat-peek-t"><b>{unread.peek.user_name}</b><small>{unread.peek.kind === 'image' ? '📷 Foto' : unread.peek.kind === 'song' ? `🎵 ${unread.peek.meta?.title || 'Canción'}` : unread.peek.body}</small></span></button>}
+        </span>
         <WorkFullscreen />
         <button className={`btn ${live_ ? 'live' : 'gold'} ${panel === 'output' ? 'on' : ''}`} onClick={() => togglePanel('output')} title="Chromecast, Smart TV o proyector por HDMI"><Cast size={16} /> {outLabel}</button>
       </div>

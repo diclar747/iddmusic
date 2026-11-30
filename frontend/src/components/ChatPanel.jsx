@@ -32,7 +32,8 @@ function Rich({ text }){
   const parts = String(text || '').split(/(https?:\/\/[^\s]+)/g);
   return parts.map((p, i) => /^https?:\/\//.test(p) ? <a key={i} href={p} target="_blank" rel="noreferrer noopener">{p}</a> : <React.Fragment key={i}>{p}</React.Fragment>);
 }
-const onlyEmoji = t => !!t && t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s)+$/u.test(t);
+// Solo emojis (se muestran grandes). Los números y letras no cuentan, aunque Unicode los marque como parte de emojis.
+const onlyEmoji = t => !!t && t.length <= 12 && /\p{Extended_Pictographic}/u.test(t) && !/[\p{L}\p{N}]/u.test(t) && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f|\s)+$/u.test(t);
 
 function ChatImage({ gid, id, onOpen }){
   const [url, setUrl] = useState(null);
@@ -231,17 +232,30 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
 // Si este grupo está silenciado para mí (viene en la lista de chats).
 async function chatList_muted(gid){ try { const d = await api('/chat'); return !!d.items.find(x => x.group_id === gid)?.muted; } catch { return false; } }
 
+const ALL_EMOJIS = [...new Set(Object.values(EMOJIS).flat())];
+
 function Bubble({ m, grouped, mine, gid, me, nameOf, reactions, menuOpen, setMenu, onReply, onReact, onDelete, onCopy, onImage, seen }){
-  const press = useRef(null);
+  const press = useRef(null), rowRef = useRef(null);
+  const [up, setUp] = useState(false);       // el menú se abre hacia arriba si el mensaje está abajo de todo
+  const [more, setMore] = useState(false);   // todos los emojis para reaccionar
   const big = m.kind === 'text' && onlyEmoji(m.body);
   const rx = Object.entries(m.reactions || {}).filter(([, ids]) => ids.length);
-  const openMenu = e => { e.stopPropagation(); if (!m.deleted) setMenu(menuOpen ? null : m.id); };
-  return <div data-id={m.id} className={`ch-row ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}`}>
+  const openMenu = e => {
+    e?.stopPropagation?.();
+    if (m.deleted) return;
+    const list = rowRef.current?.closest('.ch-list'), r = rowRef.current?.getBoundingClientRect();
+    if (list && r) setUp(r.bottom > list.getBoundingClientRect().bottom - 260);
+    setMore(false);
+    setMenu(menuOpen ? null : m.id);
+  };
+  // Tocar el mensaje abre las reacciones (salvo si se toca una foto, una canción o un enlace).
+  const onTap = e => { if (e.target.closest('a,img,button')) return; openMenu(e); };
+  return <div ref={rowRef} data-id={m.id} className={`ch-row ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''} ${menuOpen ? 'active' : ''}`}>
     {!mine && <div className="ch-av" style={{ background: grouped ? 'transparent' : colorOf(m.user_id) }}>{grouped ? '' : initials(m.user_name)}</div>}
     <div className="ch-col">
+      <div className="ch-bwrap">
       <div className={`ch-bubble ${big ? 'big' : ''} ${m.deleted ? 'deleted' : ''} k-${m.kind}`}
-        onContextMenu={e => { e.preventDefault(); openMenu(e); }} onDoubleClick={() => !m.deleted && onReact('❤️')}
-        onTouchStart={() => { press.current = setTimeout(() => { if (!m.deleted) setMenu(m.id); }, 450); }} onTouchEnd={() => clearTimeout(press.current)} onTouchMove={() => clearTimeout(press.current)}>
+        onClick={onTap} onContextMenu={e => { e.preventDefault(); openMenu(e); }}>
         {!mine && !grouped && <b className="ch-name" style={{ color: colorOf(m.user_id) }}>{m.user_name}</b>}
         {m.reply && <div className="ch-quote"><b>{m.reply.user_name}</b><span>{m.reply.deleted ? 'Mensaje borrado' : m.reply.kind === 'image' ? '📷 Foto' : m.reply.kind === 'song' ? '🎵 Canción' : m.reply.body}</span></div>}
         {m.deleted ? <i>🚫 Mensaje borrado</i> : <>
@@ -251,11 +265,14 @@ function Bubble({ m, grouped, mine, gid, me, nameOf, reactions, menuOpen, setMen
           {m.body && <div className="ch-text"><Rich text={m.body} /></div>}
         </>}
         <span className="ch-meta">{hhmm(m.created_at)}{mine && seen != null && seen > 0 ? <em> · visto por {seen}</em> : null}</span>
-        {!m.deleted && <button className="ch-more-btn" onClick={openMenu} title="Opciones"><ChevronDown size={15} /></button>}
+      </div>
+      {!m.deleted && <button className="ch-react-btn" onClick={openMenu} title="Reaccionar"><Smile size={17} /></button>}
       </div>
       {rx.length > 0 && <div className="ch-rx">{rx.map(([e, ids]) => <button key={e} className={ids.includes(me) ? 'mine' : ''} onClick={() => onReact(e)} title={ids.map(nameOf).filter(Boolean).join(', ')}>{e} {ids.length > 1 ? ids.length : ''}</button>)}</div>}
-      {menuOpen && <div className="ch-menu" onClick={e => e.stopPropagation()}>
-        <div className="ch-menu-rx">{reactions.map(e => <button key={e} onClick={() => onReact(e)}>{e}</button>)}</div>
+      {menuOpen && <div className={`ch-menu ${up ? 'up' : ''}`} onClick={e => e.stopPropagation()}>
+        <div className="ch-menu-rx">{reactions.map(e => <button key={e} onClick={() => onReact(e)}>{e}</button>)}
+          <button className={`ch-rx-more ${more ? 'on' : ''}`} onClick={() => setMore(x => !x)} title="Más emojis"><Plus size={18} /></button></div>
+        {more && <div className="ch-menu-all">{ALL_EMOJIS.map(e => <button key={e} onClick={() => onReact(e)}>{e}</button>)}</div>}
         <button onClick={onReply}><Reply size={16} /> Responder</button>
         {m.body && <button onClick={onCopy}><Copy size={16} /> Copiar</button>}
         {onDelete && <button className="danger" onClick={onDelete}><Trash2 size={16} /> Borrar</button>}

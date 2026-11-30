@@ -21,7 +21,9 @@ const rooms = new Map(); // groupId -> Set<{ res, userId, name }>
 const room = gid => { if (!rooms.has(gid)) rooms.set(gid, new Set()); return rooms.get(gid); };
 const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 const broadcast = (gid, event, data) => room(gid).forEach(c => send(c.res, event, data));
-const online = gid => [...new Set([...room(gid)].map(c => c.userId))];
+// «En el chat» = quien lo tiene abierto. Proyectar y Músicos escuchan con el chat cerrado (watch) para mostrar
+// el contador y el aviso al instante: eso no cuenta, así igual les llega la notificación push.
+const online = gid => [...new Set([...room(gid)].filter(c => !c.watch).map(c => c.userId))];
 const checkGroup = async (req) => { const gid = req.params.gid; if (!isUuid(gid)) throw bad('Grupo inválido'); const role = await requireMember(req.user, gid); return { gid, role }; };
 
 const MSG_SQL = `SELECT m.id, m.group_id, m.user_id, m.kind, m.body, m.meta, m.reply_to, m.reactions, m.created_at, m.edited_at, m.deleted_at,
@@ -138,8 +140,9 @@ r.get('/:gid/files/:id', async (req, res) => {
 /** Reaccionar a un mensaje (tocar de nuevo la misma reacción la quita). */
 r.post('/:gid/messages/:id/react', async (req, res) => {
   const { gid } = await checkGroup(req);
-  const emoji = String(req.body?.emoji || '');
-  if (!REACTIONS.includes(emoji) || !isUuid(req.params.id)) throw bad('Reacción inválida');
+  // Cualquier emoji (los rápidos o los del selector), sin letras ni números.
+  const emoji = String(req.body?.emoji || '').trim();
+  if (!emoji || emoji.length > 16 || !/\p{Extended_Pictographic}/u.test(emoji) || /[\p{L}\p{N}]/u.test(emoji) || !isUuid(req.params.id)) throw bad('Reacción inválida');
   const q = await db.query('SELECT reactions FROM group_messages WHERE id = $1 AND group_id = $2 AND deleted_at IS NULL', [req.params.id, gid]);
   if (!q.rowCount) throw notFound('Mensaje no encontrado');
   const rx = q.rows[0].reactions || {};
@@ -195,7 +198,7 @@ r.get('/:gid/stream', async (req, res) => {
   const { gid } = await checkGroup(req);
   res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
-  const client = { res, userId: req.user.id, name: req.user.fullName || '' };
+  const client = { res, userId: req.user.id, name: req.user.fullName || '', watch: req.query.watch === '1' };
   const rm = room(gid);
   const wasHere = online(gid).includes(req.user.id);
   rm.add(client);

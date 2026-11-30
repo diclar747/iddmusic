@@ -36,13 +36,13 @@ export async function chatImage(gid, file, body = '', replyTo = null){
 }
 
 /** Mensajes en vivo del grupo. Reconecta solo. Devuelve la función para cortar. */
-export function subscribeChat(gid, on){
+export function subscribeChat(gid, on, { watch = false } = {}){
   let stopped = false, ctrl = null, retry = 1000;
   (async () => {
     while (!stopped) {
       ctrl = new AbortController();
       try {
-        const res = await fetch(`/api/chat/${gid}/stream`, { headers: { Authorization: `Bearer ${session.token}` }, signal: ctrl.signal, cache: 'no-store' });
+        const res = await fetch(`/api/chat/${gid}/stream${watch ? '?watch=1' : ''}`, { headers: { Authorization: `Bearer ${session.token}` }, signal: ctrl.signal, cache: 'no-store' });
         if (res.status === 401 || res.status === 403 || res.status === 404) { on.status?.('denied'); return; }
         if (!res.ok || !res.body) throw new Error('stream');
         on.status?.('live'); retry = 1000;
@@ -74,9 +74,28 @@ export function subscribeChat(gid, on){
   return () => { stopped = true; ctrl?.abort(); };
 }
 
-/** Mensajes sin leer de mis grupos: { total, byGroup:{gid:n}, items }. Se actualiza solo. */
-export function useChatUnread(){
+/**
+ * Mensajes sin leer de mis grupos: { total, byGroup:{gid:n}, items, peek }. Se actualiza solo.
+ * Con watchGid (Proyectar, Músicos) escucha ese grupo en vivo: el contador sube al instante y `peek` trae el
+ * último mensaje de otro integrante (para mostrar un adelanto junto al botón del chat).
+ */
+export function useChatUnread(watchGid = null, { paused = false } = {}){
   const [state, setState] = useState({ total: 0, byGroup: {}, items: [] });
+  const [peek, setPeek] = useState(null);
+  const pausedRef = useRef(paused); pausedRef.current = paused;
+  useEffect(() => {
+    if (!watchGid || !session.token) return;
+    const me = session.user?.id;
+    return subscribeChat(watchGid, {
+      message: m => {
+        if (m.user_id === me) return;
+        window.dispatchEvent(new Event('sion-chat-changed'));
+        if (!pausedRef.current) setPeek({ ...m, at: Date.now() });
+      }
+    }, { watch: true });
+  }, [watchGid]);
+  useEffect(() => { if (!peek) return; const t = setTimeout(() => setPeek(null), 8000); return () => clearTimeout(t); }, [peek]);
+  useEffect(() => { if (paused) setPeek(null); }, [paused]);
   useEffect(() => {
     if (!session.token) return;
     let alive = true;
@@ -94,7 +113,7 @@ export function useChatUnread(){
     document.addEventListener('visibilitychange', load);
     return () => { alive = false; clearInterval(t); navigator.serviceWorker?.removeEventListener('message', onSw); window.removeEventListener('sion-chat-changed', load); document.removeEventListener('visibilitychange', load); };
   }, []);
-  return state;
+  return { ...state, peek, clearPeek: () => setPeek(null) };
 }
 
 /** El aviso push del chat pide abrirlo: Proyectar y Músicos lo abren encima; el resto de la app navega. */

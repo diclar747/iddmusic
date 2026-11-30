@@ -154,3 +154,38 @@
 .mus-chat{position:fixed;z-index:80;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:min(420px,calc(100vw - 24px));height:min(680px,calc(100dvh - 24px));
   border-radius:20px;overflow:hidden;box-shadow:0 24px 60px #000c;border:1px solid #ffffff1a;animation:chUp .22s ease}
 @media (max-width:600px){.mus-chat{inset:0;width:auto;height:auto;border-radius:0;border:0}}
+
+/* Reacciones a la vista: botón 😊 al lado del mensaje (al pasar el mouse) y tocar el mensaje abre la barra */
+.ch-bwrap{display:flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+.ch-row.mine .ch-bwrap{flex-direction:row-reverse}
+.ch-bwrap .ch-bubble{cursor:pointer}
+.ch-react-btn{flex:none;width:30px;height:30px;border:0;border-radius:50%;display:grid;place-items:center;background:var(--ch-card);color:var(--ch-muted);box-shadow:0 1px 4px #0000001f;cursor:pointer;opacity:0;transform:scale(.8);transition:opacity .15s,transform .15s,color .15s}
+.ch-row:hover .ch-react-btn,.ch-row.active .ch-react-btn{opacity:1;transform:none}
+.ch-react-btn:hover{color:var(--ch-accent)}
+@media (hover:none){.ch-react-btn{display:none}}
+.ch-row.active .ch-bubble{box-shadow:0 0 0 2px var(--ch-accent2),0 4px 14px #0000002a}
+.ch-more-btn{display:none}
+.ch-menu.up{top:auto;bottom:calc(100% + 4px)}
+.ch-menu{min-width:230px}
+.ch-menu-rx{flex-wrap:wrap;align-items:center}
+.ch-rx-more{width:34px;height:34px;display:grid!important;place-items:center;font-size:0!important;background:#00000010!important;color:var(--ch-muted)!important;border-radius:50%!important}
+.ch-rx-more.on{background:#b58a3630!important;color:var(--ch-accent)!important}
+.ch-menu-all{display:grid;grid-template-columns:repeat(7,1fr);max-height:200px;overflow:auto;padding:4px 0 6px;border-bottom:1px solid var(--ch-line);margin-bottom:4px}
+.ch-menu-all button{border:0;background:none;font-size:22px;height:38px;border-radius:8px;cursor:pointer}
+.ch-menu-all button:hover{background:#00000012}
+
+/* Botón Chat de Proyectar con mensajes pendientes, y adelanto del último mensaje */
+.chat-btn-wrap{position:relative;display:inline-flex}
+.chat-btn.has-unread{border-color:#3ecf8e!important;box-shadow:0 0 0 3px #3ecf8e33,0 0 18px #3ecf8e44;animation:chGlow 2s ease-in-out infinite}
+.chat-count{position:absolute;top:-8px;right:-8px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#e5484d;color:#fff;font-style:normal;font-size:12px;font-weight:800;display:grid;place-items:center;box-shadow:0 0 0 2px #0b111a;animation:chBump .4s ease}
+@keyframes chGlow{50%{box-shadow:0 0 0 5px #3ecf8e22,0 0 26px #3ecf8e66}}
+@keyframes chBump{0%{transform:scale(.4)}70%{transform:scale(1.2)}}
+.chat-peek{position:absolute;top:calc(100% + 10px);right:0;z-index:60;width:300px;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;border:1px solid #3ecf8e66;border-radius:14px;
+  background:linear-gradient(160deg,#1a2c46f5,#0f1a2af5);color:#e8eef7;box-shadow:0 14px 36px #000b;cursor:pointer;font:inherit;animation:chUp .25s ease}
+.chat-peek::before{content:'';position:absolute;top:-6px;right:26px;width:10px;height:10px;background:#1a2c46;border-left:1px solid #3ecf8e66;border-top:1px solid #3ecf8e66;transform:rotate(45deg)}
+.chat-peek-av{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#3ecf8e;color:#06281a}
+.chat-peek-t{min-width:0;display:grid}
+.chat-peek-t b{font-size:13px;color:#7ff0bd}
+.chat-peek-t small{font-size:13.5px;color:#e8eef7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-peek{position:fixed;top:auto;right:max(16px,env(safe-area-inset-right));bottom:calc(max(18px,env(safe-area-inset-bottom)) + 74px);width:min(300px,calc(100vw - 32px))}
+.mus-peek::before{top:auto;bottom:-6px;right:24px;transform:rotate(225deg)}
