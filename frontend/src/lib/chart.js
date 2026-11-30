@@ -53,14 +53,18 @@ function directive(line){
   return [map[k], m[2].trim()];
 }
 
-/** Línea con solo acordes (y separadores). Devuelve [{name, position}] o null. */
-function chordLine(line){
-  if (!line.trim() || line.includes('[')) return null;
+/**
+ * Línea con solo acordes (y separadores). Devuelve [{name, position}] o null. Acepta signos pegados al acorde
+ * («Bm.», «E,», «(G)»), que suelen quedar al copiar cifrados de internet.
+ */
+export function chordLine(line){
+  if (!line || !line.trim() || line.includes('[')) return null;
   const out = [];
   const re = /\S+/g;
   let m, chords = 0;
   while ((m = re.exec(line))) {
-    if (isChord(m[0])) { out.push({ name: m[0], position: m.index }); chords++; }
+    const tok = m[0].replace(/^[(]+/, '').replace(/[).,;:]+$/, '');
+    if (isChord(tok)) { out.push({ name: tok, position: m.index + m[0].indexOf(tok) }); chords++; }
     else if (FILLER_RE.test(m[0])) continue;
     else return null;
   }
@@ -226,8 +230,11 @@ export function splitPhrase(line, maxChars){
 export function lyricSlides(sections, perSlide = 2, maxChars = 0){
   const slides = [];
   (sections || []).forEach((s, sec) => {
+    // Nunca acordes en la proyección: ni líneas que son solo acordes (mal guardadas como letra) ni marcas [G].
     const lyric = (s.lines || [])
-      .map(l => (l.text || '').replace(/\s{2,}/g, ' ').replace(/\s*\(?x\d+\)?\s*$/i, '').trim())
+      .filter(l => !chordLine(l.text || ''))
+      .map(l => (l.text || '').replace(/\[([^\]]+)\]/g, (all, c) => isChord(c.trim()) ? '' : all)
+        .replace(/\s{2,}/g, ' ').replace(/\s*\(?x\d+\)?\s*$/i, '').trim())
       .filter(t => t && /\p{L}/u.test(t))
       .flatMap(t => splitPhrase(t, maxChars));
     if (!lyric.length) return;
