@@ -6,11 +6,18 @@
 //   musicCast  → #/musicos  letra CON acordes para los músicos
 // Las conexiones viven a nivel de la aplicación: siguen activas al cambiar de canción o de evento.
 import { session } from '../api.js';
+const apiSession = session;
 import { report } from './report.js';
 
 const MAX_MSG = 48 * 1024; // Chrome limita el tamaño de cada mensaje: los grandes (imágenes) se mandan en partes.
 export const castSupported = () => typeof window !== 'undefined' && typeof window.PresentationRequest === 'function' && window.isSecureContext;
-export const isCastReceiver = () => !!navigator.presentation?.receiver;
+// Teléfonos: Chrome de Android no dibuja páginas para el TV (Presentation API «1-UA», solo en computadora);
+// ahí se usa Google Cast: el teléfono elige el dispositivo y el Chromecast abre SION por su cuenta (receptor CAF).
+const isPhone = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isAndroidChrome = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) && !/EdgA|SamsungBrowser|OPR|Firefox/i.test(navigator.userAgent);
+const isCaf = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('caf') === '1';
+export const CAST_NS = 'urn:x-cast:py.com.cd.sion';
+export const isCastReceiver = () => !!navigator.presentation?.receiver || isCaf();
 
 function createCaster(route, idKey, { isDefault = false } = {}){
   let request = null, conn = null, availability = null, lastState = null, init = null, seq = 0;
@@ -110,8 +117,83 @@ function createCaster(route, idKey, { isDefault = false } = {}){
   };
 }
 
-export const publicCast = createCaster('/screen', 'idd_cast_id', { isDefault: true });
-export const musicCast = createCaster('/musicos', 'idd_cast_music_id');
+/* ---------- Google Cast (teléfonos Android) ---------- */
+function loadScript(src){
+  return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => fail(new Error('No se pudo cargar ' + src)); document.head.appendChild(s); });
+}
+let castCfg = null;
+const castConfig = () => castCfg ??= fetch('/api/cast/config').then(r => r.json()).catch(() => ({ appId: null }));
+let sdk = null;
+function loadSender(){
+  return sdk ??= new Promise((ok, fail) => {
+    window.__onGCastApiAvailable = available => available ? ok(window.cast) : fail(new Error('Google Cast no está disponible en este navegador'));
+    loadScript('https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1').catch(fail);
+    setTimeout(() => fail(new Error('Google Cast tardó demasiado en cargar')), 15000);
+  });
+}
+
+function createGoogleCaster(route, { enabled = true } = {}){
+  const state = { supported: enabled && isAndroidChrome(), google: true, configured: null, available: null, searching: false, status: 'idle', error: '' };
+  const listeners = new Set();
+  const emit = () => { const st = { ...state }; listeners.forEach(f => f(st)); };
+  let ctx = null, lastState = null, init = null, seq = 0, ready = null;
+  const session = () => ctx?.getCurrentSession();
+  function rawSend(msg){
+    const ses = session(); if (!ses) return;
+    const text = JSON.stringify(msg);
+    const out = text.length <= MAX_MSG ? [msg] : Array.from({ length: Math.ceil(text.length / MAX_MSG) }, (_, i, a) => ({ type: 'chunk', id: ++seq, i, n: a.length, data: text.slice(i * MAX_MSG, (i + 1) * MAX_MSG) }));
+    if (out.length > 1) { const id = seq; out.forEach(m => { m.id = id; }); }
+    out.forEach(m => ses.sendMessage(CAST_NS, m).catch(() => {}));
+  }
+  const greet = () => { rawSend({ type: 'route', route }); rawSend({ type: 'auth', token: sessionToken() }); if (init) rawSend(init); if (lastState) rawSend(lastState); };
+  const sessionToken = () => apiSession.token || '';
+  function prepare(){
+    if (ready || !state.supported) return ready;
+    state.searching = true; emit();
+    ready = (async () => {
+      const cfg = await castConfig();
+      state.configured = !!cfg.appId;
+      if (!cfg.appId) { state.searching = false; emit(); return null; }
+      const cast = await loadSender();
+      ctx = cast.framework.CastContext.getInstance();
+      ctx.setOptions({ receiverApplicationId: cfg.appId, autoJoinPolicy: window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
+      const sync = () => {
+        const st = ctx.getSessionState(), S = cast.framework.SessionState;
+        const was = state.status;
+        state.status = st === S.SESSION_STARTED || st === S.SESSION_RESUMED ? 'connected' : st === S.SESSION_STARTING ? 'connecting' : 'idle';
+        if (state.status === 'connected' && was !== 'connected') { state.error = ''; greet(); }
+        if (st === S.SESSION_START_FAILED) { state.error = 'No se pudo abrir SION en el dispositivo. Probá de nuevo; si sigue igual, reiniciá el Chromecast.'; report('cast', `Google Cast: no se pudo iniciar (${route})`); }
+        emit();
+      };
+      ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, sync);
+      ctx.addEventListener(cast.framework.CastContextEventType.CAST_STATE_CHANGED, e => { state.available = e.castState !== cast.framework.CastState.NO_DEVICES_AVAILABLE; emit(); });
+      state.available = ctx.getCastState() !== cast.framework.CastState.NO_DEVICES_AVAILABLE;
+      state.searching = false; sync();
+      return ctx;
+    })().catch(e => { state.searching = false; state.error = e.message; emit(); ready = null; return null; });
+    return ready;
+  }
+  if (typeof window !== 'undefined') window.addEventListener('idd-token', () => rawSend({ type: 'auth', token: sessionToken() }));
+  return {
+    onState(fn){ prepare(); listeners.add(fn); fn({ ...state }); return () => listeners.delete(fn); },
+    async start(){
+      const c = await prepare();
+      if (!c) { if (state.configured === false) { state.error = ''; emit(); } return; }
+      state.error = ''; emit();
+      try { await c.requestSession(); }
+      catch (e) { if (e !== 'cancel' && e?.code !== 'cancel') { state.error = `No se pudo conectar (${e?.code || e?.message || e}).`; report('cast', `Google Cast: ${e?.code || e?.message || e}`); emit(); } }
+    },
+    stop(){ try { ctx?.endCurrentSession(true); } catch { /* */ } state.status = 'idle'; emit(); },
+    rescan(){ ready = null; castCfg = null; prepare(); },
+    send(msg){ if (msg?.type === 'state') lastState = msg; rawSend(msg); },
+    setInit(msg){ init = msg; rawSend(msg); }
+  };
+}
+
+// Computadora: la Presentation API de Chrome/Edge (como hasta ahora). Teléfono: Google Cast.
+export const publicCast = typeof window !== 'undefined' && isPhone() ? createGoogleCaster('/screen') : createCaster('/screen', 'idd_cast_id', { isDefault: true });
+// En el teléfono hay una sola transmisión de Google Cast a la vez: la pública (los músicos usan su tablet).
+export const musicCast = typeof window !== 'undefined' && isPhone() ? createGoogleCaster('/musicos', { enabled: false }) : createCaster('/musicos', 'idd_cast_music_id');
 
 // Compatibilidad con la salida pública.
 export const onCastState = fn => publicCast.onState(fn);
@@ -121,8 +203,46 @@ export const rescan = () => publicCast.rescan();
 export const castSend = msg => publicCast.send(msg);
 
 /* ---------- Lado receptor (la página que se dibuja para el TV) ---------- */
+const caf = { started: false, handler: null, last: { auth: null, live: null, state: null } };
 export function listenAsReceiver(onMessage){
   const parts = new Map();
+  const handle = raw => {
+    let d = raw;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'chunk') {
+      const p = parts.get(d.id) || []; p[d.i] = d.data; parts.set(d.id, p);
+      if (p.filter(x => x !== undefined).length < d.n) return;
+      parts.delete(d.id);
+      try { d = JSON.parse(p.join('')); } catch { return; }
+    }
+    if (isCaf() && caf.last[d.type] !== undefined) caf.last[d.type] = d;
+    if (d.type === 'auth' && d.token) { try { localStorage.setItem('idd_token', d.token); } catch { /* */ } }
+    // Google Cast abre siempre la misma dirección: el teléfono indica qué pantalla mostrar (pública o músicos).
+    if (d.type === 'route' && d.route && location.hash !== '#' + d.route) { location.hash = '#' + d.route; }
+    onMessage(d);
+  };
+  if (isCaf()) {
+    // Receptor de Google Cast (el Chromecast abrió ?cast=1&caf=1): mensajes por el canal propio de SION.
+    // Se inicia una sola vez; si la pantalla cambia (pública ↔ músicos) la nueva recibe la sesión y el último estado.
+    caf.handler = handle;
+    for (const m of [caf.last.auth, caf.last.live, caf.last.state]) if (m) onMessage(m);
+    if (!caf.started) {
+      caf.started = true;
+      loadScript('https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js').then(() => {
+        const ctx = window.cast.framework.CastReceiverContext.getInstance();
+        ctx.addCustomMessageListener(CAST_NS, e => {
+          let d = e.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+          if (d && d.type !== 'chunk' && caf.last[d.type] !== undefined) caf.last[d.type] = d;
+          caf.handler?.(d);
+        });
+        const o = new window.cast.framework.CastReceiverOptions();
+        o.disableIdleTimeout = true; o.skipPlayersLoad = true; o.statusText = 'SION Music';
+        ctx.start(o);
+      }).catch(e => report('cast', `Receptor Google Cast: ${e.message}`));
+    }
+    return;
+  }
   const add = c => {
     c.onmessage = e => {
       let d; try { d = JSON.parse(e.data); } catch { return; }

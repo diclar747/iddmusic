@@ -71,6 +71,9 @@ class ErrorBoundary extends React.Component {
   }
 })();
 
+// Receptor de Google Cast (el Chromecast abre ?cast=1&caf=1): siempre la pantalla del proyector, nunca el ingreso.
+if (new URLSearchParams(location.search).get('caf') === '1' && !/^#\/(screen|musicos)/.test(location.hash)) location.replace('#/screen');
+
 const NAV = [
   ['/', 'Inicio', HomeIcon],
   ['/songs', 'Cancionero', Library],

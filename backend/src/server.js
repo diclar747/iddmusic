@@ -85,14 +85,15 @@ app.use(helmet({
   contentSecurityPolicy: { directives: {
     'default-src': ["'self'"],
     // Cloudflare (el proxy del hosting) agrega su script de estadísticas de visitas: se permite para que no aparezca el error.
-    'script-src': ["'self'", 'https://static.cloudflareinsights.com'],
+    // Google Cast (transmitir desde el teléfono y el receptor que corre en el Chromecast) se carga de gstatic.com.
+    'script-src': ["'self'", 'https://static.cloudflareinsights.com', 'https://www.gstatic.com'],
     'style-src': ["'self'", "'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'frame-src': ["'self'", 'blob:'],
     'object-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-    'connect-src': ["'self'", 'https://cloudflareinsights.com'],
+    'connect-src': ["'self'", 'https://cloudflareinsights.com', 'https://www.gstatic.com', 'ws://localhost:8008', 'wss://localhost:8008'],
     'font-src': ["'self'", 'data:'],
     'base-uri': ["'self'"],
     'form-action': ["'self'"],
@@ -106,6 +107,10 @@ app.use((req, res, next) => { if (req.query.cast === '1') res.setHeader('Cross-O
 app.use(cors({ origin: (process.env.APP_ORIGIN || 'http://localhost:5173').split(',') }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, message: { error: 'Demasiados intentos. Esperá unos minutos.' } }));
+
+// Google Cast desde el teléfono: id de la aplicación receptora registrada en la Google Cast SDK Developer Console
+// (variable CAST_APP_ID del sitio). Sin ella, el teléfono explica cómo transmitir de otra forma.
+app.get('/api/cast/config', (_req, res) => res.json({ appId: /^[A-Z0-9]{6,12}$/i.test(process.env.CAST_APP_ID || '') ? process.env.CAST_APP_ID : null }));
 
 app.get('/api/health', async (_req, res) => {
   try { await db.query('SELECT 1'); res.json({ status: 'ok', database: 'connected', ai_enabled: !!process.env.NIRO_API_KEY }); }

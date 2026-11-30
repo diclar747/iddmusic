@@ -34,6 +34,29 @@ function MusiciansOutput({ liveGroup, groups = [], onGroup, listeners }){
   </section>;
 }
 
+/** Teléfono Android: Google Cast (el teléfono busca el Chromecast y el TV abre SION por su cuenta). */
+function PhoneCast({ cast }){
+  if (!cast.supported) return <p className="muted small"><Info size={13} /> Desde el teléfono se transmite con <b>Google Chrome en Android</b>. En iPhone, usá una computadora con Chrome o abrí SION en el navegador del Smart TV.</p>;
+  if (cast.configured === false) return <div className="out-setup">
+    <div className="out-status"><span className="dot off" />Falta un paso de configuración para transmitir desde el teléfono</div>
+    <p className="muted small">El Chromecast necesita que SION esté registrado en <b>Google Cast</b> (se hace una sola vez, lo configura el administrador). Mientras tanto podés proyectar desde una computadora con Chrome, o desde el teléfono con <b>Transmitir pantalla</b> de Android (Ajustes rápidos), poniendo la pantalla de SION en grande.</p>
+  </div>;
+  const [dot, line] = cast.status === 'connected' ? ['ok', 'Transmitiendo al TV'] : cast.status === 'connecting' ? ['wait', 'Conectando…']
+    : cast.searching || cast.configured === null ? ['wait', 'Preparando Google Cast…'] : cast.available ? ['ok', 'Hay un Chromecast o TV en la red'] : ['off', 'No se ve ningún Chromecast: el teléfono tiene que estar en el mismo Wi-Fi'];
+  return <>
+    <div className="out-status"><span className={`dot ${dot}`} />{line}</div>
+    <div className="out-btns">
+      {cast.status === 'connected' ? <>
+        <button className="btn gold sm" onClick={startCast}><Cast size={14} /> Cambiar de dispositivo</button>
+        <button className="btn ghost-dark sm" onClick={stopCast}><Power size={14} /> Dejar de transmitir</button>
+      </> : <button className="btn gold sm" onClick={startCast} disabled={cast.status === 'connecting'}><Cast size={14} /> Buscar dispositivo y transmitir</button>}
+      <button className="btn ghost-dark sm" onClick={rescan}><RefreshCw size={14} /> Buscar de nuevo</button>
+    </div>
+    {cast.error && <div className="bible-err">{cast.error}</div>}
+    <p className="muted small">El teléfono busca los Chromecast y Google TV de tu Wi-Fi y te muestra la lista. El TV abre la pantalla de SION y la seguís controlando desde acá.</p>
+  </>;
+}
+
 /** Abre (o mueve) la ventana del proyector; si se indica una pantalla, la ocupa entera. */
 export function openScreenWindow(scr){
   const feat = scr ? `popup,left=${scr.availLeft},top=${scr.availTop},width=${scr.availWidth},height=${scr.availHeight}` : 'popup,width=1280,height=720';
@@ -77,7 +100,8 @@ export default function OutputPanel({ screenOpen, liveGroup, groups, onGroup, li
 
     <section className="out-sec">
       <h4><Tv size={15} /> Chromecast · Google TV · Smart TV</h4>
-      {cast.supported ? <>
+      {cast.google ? <PhoneCast cast={cast} />
+      : cast.supported ? <>
         <div className="out-status"><span className={`dot ${dot}`} />{line}</div>
         <div className="out-btns">
           {cast.status === 'connected' ? <>
