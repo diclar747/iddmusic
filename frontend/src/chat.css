@@ -189,3 +189,11 @@
 .chat-peek-t small{font-size:13.5px;color:#e8eef7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mus-peek{position:fixed;top:auto;right:max(16px,env(safe-area-inset-right));bottom:calc(max(18px,env(safe-area-inset-bottom)) + 74px);width:min(300px,calc(100vw - 32px))}
 .mus-peek::before{top:auto;bottom:-6px;right:24px;transform:rotate(225deg)}
+
+/* Teléfono: el chat ocupa exactamente la parte visible (sin el teclado): encabezado fijo arriba, caja de texto
+   pegada al teclado, solo los mensajes se desplazan. */
+.chat.vv-fit{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100dvh);z-index:90;border:0!important;border-radius:0;max-width:none!important}
+.mus-chat .chat.vv-fit{z-index:95}
+.chat.vv-fit .ch-head{padding-top:max(10px,env(safe-area-inset-top))}
+.chat.vv-fit .ch-compose{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+.ch-head{flex:none}.ch-compose,.ch-replying,.ch-tray,.ch-push{flex-shrink:0}

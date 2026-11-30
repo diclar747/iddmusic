@@ -2,16 +2,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, session } from '../api.js';
 
-export const chatList = () => api('/chat');
+// Identificador de este teléfono/computadora: los mensajes que escribo acá cuentan como nuevos (y avisan) en
+// mis otros dispositivos, aunque sea la misma cuenta (la computadora del proyector y un teléfono).
+export function deviceId(){
+  try {
+    let d = localStorage.getItem('idd_device');
+    if (!d) { d = 'd' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); localStorage.setItem('idd_device', d); }
+    return d;
+  } catch { return null; }
+}
+let deviceSent = false;
+/** Avisa al servidor qué suscripción push es la de este dispositivo (una vez por carga). */
+export async function registerDevice(){
+  if (deviceSent || !('serviceWorker' in navigator) || !session.token) return;
+  deviceSent = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub?.endpoint) await api('/chat/device', { method: 'POST', body: { device: deviceId(), endpoint: sub.endpoint } });
+    else deviceSent = false; // todavía sin notificaciones: se vuelve a intentar más tarde
+  } catch { deviceSent = false; }
+}
+export const chatList = () => api(`/chat?device=${encodeURIComponent(deviceId() || '')}`);
 export const chatMessages = (gid, before) => api(`/chat/${gid}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
-export const chatSend = (gid, body) => api(`/chat/${gid}/messages`, { method: 'POST', body });
+export const chatSend = (gid, body) => api(`/chat/${gid}/messages`, { method: 'POST', body: { ...body, device: deviceId() } });
 export const chatReact = (gid, id, emoji) => api(`/chat/${gid}/messages/${id}/react`, { method: 'POST', body: { emoji } });
 export const chatDelete = (gid, id) => api(`/chat/${gid}/messages/${id}`, { method: 'DELETE' });
 export const chatTyping = gid => api(`/chat/${gid}/typing`, { method: 'POST', body: {} }).catch(() => {});
 export const chatClear = gid => api(`/chat/${gid}/messages`, { method: 'DELETE' });
 export const chatMute = (gid, muted) => api(`/chat/${gid}/mute`, { method: 'POST', body: { muted } });
 export function chatRead(gid){
-  return api(`/chat/${gid}/read`, { method: 'POST', body: {} }).then(() => window.dispatchEvent(new Event('sion-chat-changed'))).catch(() => {});
+  return api(`/chat/${gid}/read`, { method: 'POST', body: { device: deviceId() } }).then(() => window.dispatchEvent(new Event('sion-chat-changed'))).catch(() => {});
 }
 
 /** Achica la foto antes de subirla (los teléfonos sacan fotos de 5 MB). */
@@ -31,6 +52,7 @@ async function shrink(file, max = 1600){
 export async function chatImage(gid, file, body = '', replyTo = null){
   const form = new FormData();
   form.append('file', await shrink(file));
+  form.append('device', deviceId() || '');
   if (body) form.append('body', body);
   if (replyTo) form.append('reply_to', replyTo);
   return api(`/chat/${gid}/images`, { method: 'POST', form });
@@ -43,7 +65,7 @@ export function subscribeChat(gid, on, { watch = false } = {}){
     while (!stopped) {
       ctrl = new AbortController();
       try {
-        const res = await fetch(`/api/chat/${gid}/stream${watch ? '?watch=1' : ''}`, { headers: { Authorization: `Bearer ${session.token}` }, signal: ctrl.signal, cache: 'no-store' });
+        const res = await fetch(`/api/chat/${gid}/stream?device=${encodeURIComponent(deviceId() || '')}${watch ? '&watch=1' : ''}`, { headers: { Authorization: `Bearer ${session.token}` }, signal: ctrl.signal, cache: 'no-store' });
         if (res.status === 401 || res.status === 403 || res.status === 404) { on.status?.('denied'); return; }
         if (!res.ok || !res.body) throw new Error('stream');
         on.status?.('live'); retry = 1000;
@@ -86,10 +108,10 @@ export function useChatUnread(watchGid = null, { paused = false } = {}){
   const pausedRef = useRef(paused); pausedRef.current = paused;
   useEffect(() => {
     if (!watchGid || !session.token) return;
-    const me = session.user?.id;
+    const me = session.user?.id, dev = deviceId();
     return subscribeChat(watchGid, {
       message: m => {
-        if (m.user_id === me) return;
+        if (m.user_id === me && (!m.device_id || m.device_id === dev)) return; // lo escribí en este mismo dispositivo
         window.dispatchEvent(new Event('sion-chat-changed'));
         if (!pausedRef.current) setPeek({ ...m, at: Date.now() });
       }
@@ -99,13 +121,14 @@ export function useChatUnread(watchGid = null, { paused = false } = {}){
   useEffect(() => { if (paused) setPeek(null); }, [paused]);
   useEffect(() => {
     if (!session.token) return;
+    registerDevice();
     let alive = true;
-    const load = () => chatList().then(d => {
+    const load = () => { registerDevice(); return chatList().then(d => {
       if (!alive) return;
       const byGroup = {}; let total = 0;
       for (const x of d.items || []) { byGroup[x.group_id] = x.unread; if (!x.muted) total += x.unread; }
       setState({ total, byGroup, items: d.items || [] });
-    }).catch(() => {});
+    }).catch(() => {}); };
     load();
     const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
     const onSw = e => { if (e.data?.type === 'chat-push') load(); };

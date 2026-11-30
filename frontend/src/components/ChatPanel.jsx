@@ -4,7 +4,7 @@ import { api, protectedUrl, session } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { ask } from '../lib/dialog.jsx';
 import { usePushState, enablePush } from '../lib/push.js';
-import { chatMessages, chatSend, chatReact, chatDelete, chatTyping, chatMute, chatRead, chatImage, chatClear, subscribeChat } from '../lib/chat.js';
+import { chatMessages, chatSend, chatReact, chatDelete, chatTyping, chatMute, chatRead, chatImage, chatClear, subscribeChat, registerDevice } from '../lib/chat.js';
 
 // Emojis por grupo (los de adoración primero).
 const EMOJIS = {
@@ -65,7 +65,23 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
   const [newBelow, setNewBelow] = useState(0);
   const [firstUnread, setFirstUnread] = useState(null);
   const [emojiTab, setEmojiTab] = useState('Adoración');
-  const listRef = useRef(null), inputRef = useRef(null), fileRef = useRef(null), lastTyping = useRef(0), stick = useRef(true);
+  const listRef = useRef(null), inputRef = useRef(null), fileRef = useRef(null), lastTyping = useRef(0), stick = useRef(true), rootRef = useRef(null);
+  // Teléfono: el chat ocupa exactamente lo que se ve (sin el teclado). Así el encabezado queda fijo arriba y la caja
+  // de texto justo encima del teclado, sin que la página se corra.
+  useEffect(() => {
+    const vv = window.visualViewport, el = rootRef.current;
+    if (!vv || !el || variant === 'side') return;
+    const fit = () => {
+      if (window.innerWidth > 860) { el.classList.remove('vv-fit'); el.style.removeProperty('--vvh'); el.style.removeProperty('--vvt'); return; }
+      el.classList.add('vv-fit');
+      el.style.setProperty('--vvh', `${vv.height}px`);
+      el.style.setProperty('--vvt', `${vv.offsetTop}px`);
+      if (stick.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    };
+    fit();
+    vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); window.addEventListener('resize', fit);
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); window.removeEventListener('resize', fit); el.classList.remove('vv-fit'); };
+  }, [variant]);
   const push = usePushState();
 
   // Carga inicial + mensajes en vivo.
@@ -181,7 +197,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
     return out;
   }, [msgs, firstUnread]);
 
-  return <div className={`chat chat-${variant}`} onClick={() => menu && setMenu(null)}>
+  return <div ref={rootRef} className={`chat chat-${variant}`} onClick={() => menu && setMenu(null)}>
     <header className="ch-head">
       {onBack && <button className="ch-ic" onClick={onBack} title="Volver"><ArrowLeft size={19} /></button>}
       <div className="ch-avatar group"><Users size={18} /></div>
@@ -194,7 +210,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
     </header>
 
     {push === 'off' && <div className="ch-push"><BellRing size={16} /><span>Activá las notificaciones para enterarte cuando escriban en el grupo.</span>
-      <button onClick={() => enablePush().then(() => toast('Listo: te van a llegar los mensajes del grupo.')).catch(e => toast(e.message, 'error'))}>Activar</button></div>}
+      <button onClick={() => enablePush().then(() => { registerDevice(); toast('Listo: te van a llegar los mensajes del grupo.'); }).catch(e => toast(e.message, 'error'))}>Activar</button></div>}
 
     <div className="ch-list" ref={listRef} onScroll={onScroll}>
       {!data && <div className="ch-empty"><Loader2 className="spin" size={22} /></div>}

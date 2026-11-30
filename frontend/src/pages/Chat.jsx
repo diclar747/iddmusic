@@ -15,7 +15,7 @@ export default function Chat({ gid }){
   const { items } = useChatUnread();
   // Con un solo grupo se entra directo a su chat.
   useEffect(() => { if (!gid && items.length === 1) location.replace(`#/chat/${items[0].group_id}`); }, [gid, items.length]);
-  if (gid) return <div className="chat-page"><ChatPanel gid={gid} variant="page" onBack={items.length > 1 ? () => { location.hash = '#/chat'; } : null} /></div>;
+  if (gid) return <div className="chat-page"><ChatPanel gid={gid} variant="page" onBack={() => { location.hash = items.length > 1 ? '#/chat' : '#/'; }} /></div>;
   return <div className="chat-home">
     <div className="page-head"><h1><MessageCircle size={24} /> Chat de los grupos</h1><p className="muted">Cada grupo tiene su chat: músicos y quien proyecta se escriben durante el ensayo y el culto, con aviso al teléfono.</p></div>
     {!items.length ? <Spinner /> : <div className="chat-groups">{items.map(g => <a key={g.group_id} href={`#/chat/${g.group_id}`} className={`chat-g ${g.unread ? 'unread' : ''}`}>

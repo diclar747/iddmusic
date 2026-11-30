@@ -10,7 +10,7 @@ import { auth } from '../middleware/auth.js';
 import { bad, forbidden, isUuid, notFound } from '../lib/http.js';
 import { myGroupsSql, requireMember } from '../lib/access.js';
 import { imageUpload, uploadDir } from '../lib/uploads.js';
-import { pushToUsers } from '../lib/push.js';
+import { pushToSubscriptions } from '../lib/push.js';
 
 const r = Router();
 r.use(auth);
@@ -23,10 +23,13 @@ const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stri
 const broadcast = (gid, event, data) => room(gid).forEach(c => send(c.res, event, data));
 // «En el chat» = quien lo tiene abierto. Proyectar y Músicos escuchan con el chat cerrado (watch) para mostrar
 // el contador y el aviso al instante: eso no cuenta, así igual les llega la notificación push.
+// Identificador de cada teléfono/computadora (lo genera la app y lo guarda en el navegador).
+const devOf = v => typeof v === 'string' && /^[A-Za-z0-9_-]{6,40}$/.test(v) ? v : null;
+const openDevices = gid => new Set([...room(gid)].filter(c => !c.watch && c.device).map(c => c.device));
 const online = gid => [...new Set([...room(gid)].filter(c => !c.watch).map(c => c.userId))];
 const checkGroup = async (req) => { const gid = req.params.gid; if (!isUuid(gid)) throw bad('Grupo inválido'); const role = await requireMember(req.user, gid); return { gid, role }; };
 
-const MSG_SQL = `SELECT m.id, m.group_id, m.user_id, m.kind, m.body, m.meta, m.reply_to, m.reactions, m.created_at, m.edited_at, m.deleted_at,
+const MSG_SQL = `SELECT m.id, m.group_id, m.user_id, m.device_id, m.kind, m.body, m.meta, m.reply_to, m.reactions, m.created_at, m.edited_at, m.deleted_at,
     coalesce(u.full_name, 'Alguien') AS user_name,
     CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object('id', p.id, 'user_name', coalesce(pu.full_name, 'Alguien'), 'kind', p.kind,
       'body', CASE WHEN p.deleted_at IS NULL THEN left(p.body, 140) ELSE '' END, 'deleted', p.deleted_at IS NOT NULL) END AS reply
@@ -37,18 +40,25 @@ const one = async id => clean((await db.query(`${MSG_SQL} WHERE m.id = $1`, [id]
 
 /** Mis chats: un chat por grupo, con el último mensaje y cuántos no leí. */
 r.get('/', async (req, res) => {
+  const device = devOf(req.query.device);
+  // Un dispositivo nuevo arranca con lo que la cuenta ya tenía leído (no le aparece todo el historial como nuevo).
+  if (device) await db.query(`INSERT INTO group_chat_device_reads(group_id, user_id, device_id, last_read_at)
+      SELECT g.id, $1, $2, coalesce(r.last_read_at, now()) FROM groups g LEFT JOIN group_chat_reads r ON r.group_id = g.id AND r.user_id = $1
+      WHERE g.id IN (${myGroupsSql(req.user)}) ON CONFLICT DO NOTHING`, [req.user.id, device]);
   const q = await db.query(`SELECT g.id AS group_id, g.name AS group_name,
       lm.body AS last_body, lm.kind AS last_kind, lm.created_at AS last_at, lu.full_name AS last_user, lm.deleted_at IS NOT NULL AS last_deleted,
-      (SELECT count(*)::int FROM group_messages x WHERE x.group_id = g.id AND x.deleted_at IS NULL AND x.user_id IS DISTINCT FROM $1
-         AND x.created_at > coalesce(rd.last_read_at, '-infinity')) AS unread,
+      (SELECT count(*)::int FROM group_messages x WHERE x.group_id = g.id AND x.deleted_at IS NULL
+         AND NOT (x.user_id = $1 AND (x.device_id IS NULL OR x.device_id IS NOT DISTINCT FROM $2::varchar))
+         AND x.created_at > coalesce(dr.last_read_at, rd.last_read_at, '-infinity')) AS unread,
       coalesce(rd.muted, false) AS muted,
       (SELECT count(*)::int FROM group_members gm WHERE gm.group_id = g.id) AS members
     FROM groups g
     LEFT JOIN group_chat_reads rd ON rd.group_id = g.id AND rd.user_id = $1
+    LEFT JOIN group_chat_device_reads dr ON dr.group_id = g.id AND dr.user_id = $1 AND dr.device_id = $2::varchar
     LEFT JOIN LATERAL (SELECT * FROM group_messages y WHERE y.group_id = g.id ORDER BY y.created_at DESC LIMIT 1) lm ON true
     LEFT JOIN users lu ON lu.id = lm.user_id
     WHERE g.id IN (${myGroupsSql(req.user)})
-    ORDER BY lm.created_at DESC NULLS LAST, g.name`, [req.user.id]);
+    ORDER BY lm.created_at DESC NULLS LAST, g.name`, [req.user.id, devOf(req.query.device)]);
   res.json({ items: q.rows.map(x => ({ ...x, online: online(x.group_id).length })), reactions: REACTIONS });
 });
 
@@ -65,20 +75,25 @@ r.get('/:gid/messages', async (req, res) => {
     reads: reads.rows, members: members.rows, online: online(gid), reactions: REACTIONS });
 });
 
-// Aviso push a los integrantes que no tienen el chat abierto (ni lo silenciaron). Una notificación por grupo
-// que se reemplaza con el último mensaje (tag), para no llenar el teléfono.
-async function notify(gid, msg, sender){
+// Aviso push a cada dispositivo de los integrantes (también otros dispositivos de quien escribe: la misma cuenta
+// en la computadora del proyector y en un teléfono), salvo el que escribió, los que tienen el chat abierto y
+// quien silenció el grupo. Una notificación por grupo que se reemplaza con el último mensaje (tag).
+async function notify(gid, msg, sender, device){
   try {
-    const here = new Set(online(gid));
-    const q = await db.query(`SELECT m.user_id FROM group_members m LEFT JOIN group_chat_reads r ON r.group_id = m.group_id AND r.user_id = m.user_id
-      WHERE m.group_id = $1 AND m.user_id <> $2 AND coalesce(r.muted, false) = false`, [gid, sender.id]);
-    const to = q.rows.map(x => x.user_id).filter(id => !here.has(id));
+    const open = openDevices(gid), hereUsers = new Set(online(gid));
+    const subs = (await db.query(`SELECT s.id, s.user_id, s.device_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
+      JOIN group_members m ON m.user_id = s.user_id AND m.group_id = $1 JOIN users u ON u.id = s.user_id
+      LEFT JOIN group_chat_reads r ON r.group_id = m.group_id AND r.user_id = m.user_id
+      WHERE u.status = 'active' AND s.failures < 20 AND coalesce(r.muted, false) = false`, [gid])).rows;
+    const to = subs.filter(s => s.device_id
+      ? s.device_id !== device && !open.has(s.device_id)
+      : s.user_id !== sender.id && !hereUsers.has(s.user_id)); // dispositivos que todavía no informaron su identificador
     if (!to.length) return;
     const g = (await db.query('SELECT name FROM groups WHERE id = $1', [gid])).rows[0]?.name || 'Grupo';
     const first = (sender.fullName || 'Alguien').split(' ')[0];
     const text = msg.kind === 'image' ? `📷 Foto${msg.body ? ': ' + msg.body : ''}` : msg.kind === 'song' ? `🎵 ${msg.meta?.title || 'Canción'}${msg.body ? ' · ' + msg.body : ''}` : msg.body;
-    const sent = await pushToUsers(to, { title: `💬 ${g}`, body: `${first}: ${text}`.slice(0, 180), url: `/#/chat/${gid}`, tag: `chat-${gid}`, chat: gid });
-    console.log(`[chat] ${g}: aviso a ${to.length} integrante(s), ${sent} dispositivo(s)`);
+    const sent = await pushToSubscriptions(to, { title: `💬 ${g}`, body: `${first}: ${text}`.slice(0, 180), url: `/#/chat/${gid}`, tag: `chat-${gid}`, chat: gid });
+    console.log(`[chat] ${g}: aviso a ${new Set(to.map(s => s.user_id)).size} persona(s), ${sent} de ${to.length} dispositivo(s)`);
   } catch (e) { console.warn('[chat] aviso push:', e.message); }
 }
 
@@ -87,16 +102,23 @@ const postLimit = rateLimit({ windowMs: 60 * 1000, limit: 40, keyGenerator: req 
 
 async function create(req, gid, { kind = 'text', body = '', meta = {}, reply_to = null }){
   if (reply_to && !isUuid(reply_to)) reply_to = null;
-  const ins = await db.query(`INSERT INTO group_messages(group_id, user_id, kind, body, meta, reply_to) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [gid, req.user.id, kind, body, JSON.stringify(meta), reply_to]);
-  // El que escribe ya leyó todo hasta su mensaje.
-  await db.query(`INSERT INTO group_chat_reads(group_id, user_id, last_read_at) VALUES($1,$2,now())
-    ON CONFLICT (group_id, user_id) DO UPDATE SET last_read_at = now()`, [gid, req.user.id]);
+  const device = devOf(req.body?.device);
+  // No se marca como leído al escribir: el mensaje tiene que contar como nuevo en los otros dispositivos de la misma cuenta.
+  const ins = await db.query(`INSERT INTO group_messages(group_id, user_id, device_id, kind, body, meta, reply_to) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [gid, req.user.id, device, kind, body, JSON.stringify(meta), reply_to]);
   const msg = await one(ins.rows[0].id);
   broadcast(gid, 'message', msg);
-  notify(gid, msg, req.user);
+  notify(gid, msg, req.user, device);
   return msg;
 }
+
+/** El navegador informa a qué suscripción push corresponde su identificador (para no avisarle lo que escribe él mismo). */
+r.post('/device', async (req, res) => {
+  const device = devOf(req.body?.device), endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.slice(0, 1000) : '';
+  if (!device || !endpoint) return res.json({ ok: false });
+  const q = await db.query('UPDATE push_subscriptions SET device_id = $1 WHERE endpoint = $2 AND user_id = $3', [device, endpoint, req.user.id]);
+  res.json({ ok: q.rowCount > 0 });
+});
 
 /** Enviar un mensaje de texto, o compartir una canción del cancionero (kind: 'song', song_id). */
 r.post('/:gid/messages', postLimit, async (req, res) => {
@@ -180,11 +202,14 @@ r.delete('/:gid/messages', async (req, res) => {
   res.json({ deleted: q.rowCount, files: files.rowCount });
 });
 
-/** Marcar como leído (al abrir el chat o al llegar mensajes con el chat abierto). */
+/** Marcar como leído (al abrir el chat o al llegar mensajes con el chat abierto) en este dispositivo. */
 r.post('/:gid/read', async (req, res) => {
   const { gid } = await checkGroup(req);
   await db.query(`INSERT INTO group_chat_reads(group_id, user_id, last_read_at) VALUES($1,$2,now())
     ON CONFLICT (group_id, user_id) DO UPDATE SET last_read_at = now()`, [gid, req.user.id]);
+  const device = devOf(req.body?.device);
+  if (device) await db.query(`INSERT INTO group_chat_device_reads(group_id, user_id, device_id, last_read_at) VALUES($1,$2,$3,now())
+    ON CONFLICT (group_id, user_id, device_id) DO UPDATE SET last_read_at = now()`, [gid, req.user.id, device]);
   broadcast(gid, 'read', { user_id: req.user.id, name: req.user.fullName || '', at: new Date().toISOString() });
   res.json({ ok: true });
 });
@@ -210,7 +235,7 @@ r.get('/:gid/stream', async (req, res) => {
   const { gid } = await checkGroup(req);
   res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
-  const client = { res, userId: req.user.id, name: req.user.fullName || '', watch: req.query.watch === '1' };
+  const client = { res, userId: req.user.id, name: req.user.fullName || '', watch: req.query.watch === '1', device: devOf(req.query.device) };
   const rm = room(gid);
   const wasHere = online(gid).includes(req.user.id);
   rm.add(client);

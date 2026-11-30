@@ -101,6 +101,14 @@ async function sendOne(sub, payload){
   }
 }
 
+/** Aviso a dispositivos ya elegidos (chat: todos los de los integrantes menos el que escribió y los que lo tienen abierto). */
+export async function pushToSubscriptions(subs, payload){
+  if (!subs.length || !publicKey) return 0;
+  const text = JSON.stringify(payload);
+  const results = await Promise.all(subs.map(sub => sendOne(sub, text).catch(() => ({ ok: false }))));
+  return results.filter(x => x.ok).length;
+}
+
 /**
  * Aviso directo a algunas personas (chat del grupo): sin campaña ni registro de entregas, a todos sus dispositivos.
  * payload = { title, body, url, tag, chat }.
