@@ -101,6 +101,19 @@ async function sendOne(sub, payload){
   }
 }
 
+/**
+ * Aviso directo a algunas personas (chat del grupo): sin campaña ni registro de entregas, a todos sus dispositivos.
+ * payload = { title, body, url, tag, chat }.
+ */
+export async function pushToUsers(userIds, payload){
+  if (!userIds.length || !publicKey) return 0;
+  const subs = (await db.query(`SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.id = s.user_id
+    WHERE s.user_id = ANY($1::uuid[]) AND u.status = 'active' AND s.failures < 20`, [userIds])).rows;
+  const text = JSON.stringify(payload);
+  const results = await Promise.all(subs.map(sub => sendOne(sub, text).catch(() => ({ ok: false }))));
+  return results.filter(x => x.ok).length;
+}
+
 /** Dispositivos de un público: { type: 'all' | 'church' | 'user' | 'visitors' | 'subscription', id }
  *  Los visitantes (suscritos desde la página pública, sin cuenta) tienen user_id vacío. */
 export async function audienceSubs(aud = { type: 'all' }){

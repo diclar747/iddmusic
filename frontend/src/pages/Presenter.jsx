@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic, MessageCircle } from 'lucide-react';
 import SongPicker from '../components/SongPicker.jsx';
+import ChatPanel from '../components/ChatPanel.jsx';
+import { useChatUnread, useOpenChatRequest } from '../lib/chat.js';
 import { api } from '../api.js';
 import { Spinner, ErrorBox, useToast } from '../ui.jsx';
 import Stage from '../components/Stage.jsx';
@@ -286,6 +288,11 @@ export default function Presenter({ kind, id, query }){
   };
   const stopCount = () => set({ countUntil: 0, countFrom: 0 });
   const togglePanel = p => setPanel(x => x === p ? null : p);
+  // Chat del grupo al costado: el de los músicos que reciben esta proyección (o el del aviso que se tocó).
+  const unread = useChatUnread();
+  const [chatGid, setChatGid] = useState(null);
+  useOpenChatRequest(gid => { setChatGid(gid); setPanel('chat'); });
+  const chatGroup = chatGid || liveGroup;
 
   async function saveSong(si, chart){
     const song = songs[si];
@@ -354,6 +361,7 @@ export default function Presenter({ kind, id, query }){
         <button className={`btn ghost-dark ${panel === 'text' ? 'on' : ''}`} onClick={() => togglePanel('text')}><MessageSquareText size={16} /> Texto libre</button>
         <button className={`btn ghost-dark ${panel === 'media' ? 'on' : ''}`} onClick={() => togglePanel('media')}><ImageIcon size={16} /> Imágenes</button>
         <button className={`btn ghost-dark ${panel === 'style' ? 'on' : ''}`} onClick={() => togglePanel('style')}><Palette size={16} /> Plantilla</button>
+        <button className={`btn ghost-dark chat-btn ${panel === 'chat' ? 'on' : ''}`} onClick={() => { setChatGid(null); togglePanel('chat'); }} title="Chat del grupo (músicos y quien proyecta)"><MessageCircle size={16} /> Chat{unread.total > 0 && <em className="nav-badge">{unread.total > 99 ? '99+' : unread.total}</em>}</button>
         <WorkFullscreen />
         <button className={`btn ${live_ ? 'live' : 'gold'} ${panel === 'output' ? 'on' : ''}`} onClick={() => togglePanel('output')} title="Chromecast, Smart TV o proyector por HDMI"><Cast size={16} /> {outLabel}</button>
       </div>
@@ -423,6 +431,7 @@ export default function Presenter({ kind, id, query }){
         onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
       {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
+      {panel === 'chat' && chatGroup && <aside className="present-panel chat-side"><ChatPanel gid={chatGroup} variant="side" songs={songs || []} onClose={() => setPanel(null)} /></aside>}
       {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} groups={groups} onGroup={kind === 'free' ? chooseGroup : null} listeners={liveInfo?.owner ? liveInfo.listeners : null} onClose={() => setPanel(null)} />}
     </div>
   </div>;

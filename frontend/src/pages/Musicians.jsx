@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Guitar, Minus, Plus, Maximize, Minimize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, X, Mic, ListMusic } from 'lucide-react';
+import { ArrowLeft, Guitar, Minus, Plus, Maximize, Minimize, Radio, Eye, EyeOff, Sun, Type, WifiOff, Loader2, Pause, Play, X, Mic, ListMusic, MessageCircle } from 'lucide-react';
 import { api } from '../api.js';
 import ChartView from '../components/ChartView.jsx';
 import { transposeSections, transposeChord } from '../lib/chart.js';
@@ -9,6 +9,8 @@ import Stage from '../components/Stage.jsx';
 import { useChurch } from '../components/TopBar.jsx';
 import { churchStage } from '../lib/standby.js';
 import { SION_MARK } from '../lib/brand.js';
+import ChatPanel from '../components/ChatPanel.jsx';
+import { useChatUnread, useOpenChatRequest } from '../lib/chat.js';
 import { voiceSupported, recorderSupported, aiAvailable, songWords, followWords, listen, listenAI, voiceLog } from '../lib/voiceFollow.js';
 
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -34,6 +36,10 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
   const [view, setView] = useState(null);           // índice del repertorio elegido en pausa (null = la canción en vivo)
   const [extra, setExtra] = useState(null);         // canción del cancionero abierta en pausa
   const [listOpen, setListOpen] = useState(false); // lista del repertorio (desde el botón flotante)
+  // Chat del grupo (desde el botón flotante o al tocar la notificación de un mensaje).
+  const [chatGid, setChatGid] = useState(null);
+  const unread = useChatUnread();
+  useOpenChatRequest(gid => { if (!tv) setChatGid(gid); });
   // Pantalla completa: se esconden la barra y la fila de canciones para ver toda la letra; con doble toque
   // (o doble clic) aparecen un momento. En iPhone (sin pantalla completa real) igual se esconden.
   const [immersive, setImmersive] = useState(false);
@@ -250,6 +256,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     </div>}
     {hint && immersive && <div className="mus-hint">Doble toque: barra y canciones · el botón SION tiene todos los controles</div>}
 
+    {chatGid && !tv && <div className="mus-chat" onPointerDown={e => e.stopPropagation()}><ChatPanel gid={chatGid} variant="sheet" songs={setlist?.songs || []} onClose={() => setChatGid(null)} /></div>}
     {listOpen && !tv && <SongList songs={setlist?.songs || []} shown={extra ? -1 : shown} live={liveSong} what={pos?.what} shifts={shifts}
       onPick={i => { pick(i); setListOpen(false); }} onClose={() => setListOpen(false)} />}
 
@@ -283,7 +290,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
     {note && <div className="mus-note" onClick={() => setNote('')}>{note}</div>}
 
     {/* Botón flotante con todos los controles: aparece al tocar la pantalla y se esconde solo. */}
-    {!tv && <div className={`mus-fab ${fab || fabOpen ? 'show' : ''} ${fabOpen ? 'open' : ''} ${auto ? 'auto' : ''} ${autoState === 'listening' ? 'listening' : ''}`} onPointerDown={() => setFabTick(t => t + 1)}>
+    {!tv && <div className={`mus-fab ${fab || fabOpen || unread.total > 0 ? 'show' : ''} ${fabOpen ? 'open' : ''} ${auto ? 'auto' : ''} ${autoState === 'listening' ? 'listening' : ''}`} onPointerDown={() => setFabTick(t => t + 1)}>
       {fabOpen && <div className="fab-menu">
         <div className="fab-head"><img src={SION_MARK} alt="" /><span><b>SION Music</b><small>{groupName || 'Músicos'}</small></span></div>
         {setlist && <button className={`fab-item ${paused ? '' : 'on'}`} onClick={() => { paused ? online() : pause(); }}>
@@ -292,6 +299,8 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
           <Mic size={18} /><span><b>Auto {auto ? '· activado' : ''}</b><small>{auto ? (autoState === 'listening' ? `escuchando${engine === 'ia' ? ' con IA Niro' : ''}: la letra sigue lo que se canta` : 'encendiendo el micrófono…') : 'la letra avanza sola con lo que se canta'}</small></span></button>}
         {setlist?.songs?.length > 0 && <button className={`fab-item ${listOpen ? 'on' : ''}`} onClick={() => { setListOpen(true); setFabOpen(false); }}>
           <ListMusic size={18} /><span><b>Lista de canciones</b><small>{setlist.songs.length} {setlist.songs.length === 1 ? 'canción' : 'canciones'} en el orden del culto</small></span></button>}
+        {groupId && <button className="fab-item" onClick={() => { setChatGid(groupId); setFabOpen(false); }}>
+          <MessageCircle size={18} /><span><b>Chat del grupo {unread.byGroup[groupId] > 0 && <em className="nav-badge">{unread.byGroup[groupId]}</em>}</b><small>escribile al grupo y a quien proyecta</small></span></button>}
         <div className="fab-row"><span>Tono</span><button onClick={() => setShift(-1)} title="Bajar medio tono"><Minus size={16} /></button>
           <b>{key || '—'}{shift ? <small> ({shift > 6 ? shift - 12 : `+${shift}`})</small> : null}</b><button onClick={() => setShift(1)} title="Subir medio tono"><Plus size={16} /></button></div>
         <div className="fab-row"><span>Letra</span><button onClick={() => setSize(v => Math.max(12, v - 2))} title="Letra más chica"><Type size={13} /></button>
@@ -304,7 +313,7 @@ export default function Musicians({ groupId: initialGroup, tv: tvParam }){
       </div>}
       <button className="fab-btn" onClick={() => { setFabOpen(o => !o); poke(); }} aria-label="Controles de músicos" title="Controles">
         <img src={SION_MARK} alt="SION Music" />
-        {fabOpen ? <span className="fab-badge"><X size={12} /></span> : auto ? <span className="fab-badge mic"><Mic size={11} /></span> : null}
+        {fabOpen ? <span className="fab-badge"><X size={12} /></span> : unread.total > 0 ? <span className="fab-badge chat">{unread.total > 9 ? '9+' : unread.total}</span> : auto ? <span className="fab-badge mic"><Mic size={11} /></span> : null}
       </button>
     </div>}
   </div>;

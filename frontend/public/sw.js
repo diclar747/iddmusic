@@ -4,7 +4,7 @@
 // - Íconos e imágenes públicas: caché y se actualizan en segundo plano.
 // - /api/: nunca se guarda (datos siempre frescos y privados).
 // - Notificaciones push: versículo del día (al tocarla abre la app en esa pantalla).
-const VERSION = 'sion-v10';
+const VERSION = 'sion-v11';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/sion-logo.png', '/icons/sion-mark.png'];
 
 self.addEventListener('install', e => {
@@ -47,8 +47,10 @@ self.addEventListener('push', e => {
     tag: d.tag || 'sion',
     renotify: true,
     lang: 'es',
-    data: { url: d.url || '/#/', ack: d.ack || null }
-  }).then(() => ack(d.ack, 'shown')));
+    data: { url: d.url || '/#/', ack: d.ack || null, chat: d.chat || null }
+  }).then(() => ack(d.ack, 'shown'))
+    // Mensaje del chat: las pestañas abiertas actualizan el contador de no leídos.
+    .then(() => d.chat ? self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => list.forEach(c => c.postMessage({ type: 'chat-push', gid: d.chat }))) : null));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
@@ -56,6 +58,8 @@ self.addEventListener('notificationclick', e => {
   const url = new URL(data.url || '/#/', self.location.origin).href;
   e.waitUntil(Promise.all([ack(data.ack, 'clicked'), self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const app = list.find(c => new URL(c.url).origin === self.location.origin && !/#\/screen|cast=1/.test(c.url));
+    // Chat: la app lo abre encima de lo que esté haciendo (sin sacar a nadie de la proyección ni de los acordes).
+    if (app && data.chat) return app.focus().then(c => { c.postMessage({ type: 'open-chat', gid: data.chat }); return c; });
     if (app) return app.focus().then(c => c.navigate ? c.navigate(url) : c);
     return self.clients.openWindow(url);
   })]));
