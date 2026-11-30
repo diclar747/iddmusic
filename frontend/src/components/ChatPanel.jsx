@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Send, Smile, ImagePlus, Music2, X, Reply, Trash2, Copy, BellOff, Bell, Loader2, ChevronDown, ArrowLeft, Users, Search, Plus, Zap, BellRing } from 'lucide-react';
+import { Send, Smile, ImagePlus, Music2, X, Reply, Trash2, Copy, BellOff, Bell, Loader2, ChevronDown, ArrowLeft, Users, Search, Plus, Zap, BellRing, Eraser } from 'lucide-react';
 import { api, protectedUrl, session } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { ask } from '../lib/dialog.jsx';
 import { usePushState, enablePush } from '../lib/push.js';
-import { chatMessages, chatSend, chatReact, chatDelete, chatTyping, chatMute, chatRead, chatImage, subscribeChat } from '../lib/chat.js';
+import { chatMessages, chatSend, chatReact, chatDelete, chatTyping, chatMute, chatRead, chatImage, chatClear, subscribeChat } from '../lib/chat.js';
 
 // Emojis por grupo (los de adoración primero).
 const EMOJIS = {
@@ -89,6 +89,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
         if (!stick.current && m.user_id !== me) setNewBelow(n => n + 1);
       },
       update: m => setMsgs(l => l.map(x => x.id === m.id ? m : x)),
+      cleared: () => { setMsgs([]); setMore(false); setFirstUnread(null); setReply(null); },
       typing: t => { if (t.user_id !== me) setTyping(x => ({ ...x, [t.user_id]: { name: t.name, at: Date.now() } })); },
       presence: p => setOnline(p.online || []),
       hello: p => setOnline(p.online || [])
@@ -154,6 +155,10 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
   };
   const react = (m, e) => { setMenu(null); chatReact(gid, m.id, e).then(u => setMsgs(l => l.map(x => x.id === u.id ? u : x))).catch(err => toast(err.message, 'error')); };
   const remove = async m => { setMenu(null); if (!(await ask('¿Borrar este mensaje para todos?', { danger: true, ok: 'Borrar' }))) return; chatDelete(gid, m.id).then(u => setMsgs(l => l.map(x => x.id === u.id ? u : x))).catch(e => toast(e.message, 'error')); };
+  const clearAll = async () => {
+    if (!(await ask(`¿Vaciar el chat de ${data?.group?.name || 'este grupo'}? Se borran todos los mensajes y fotos para todos los integrantes, y no se pueden recuperar.`, { danger: true, ok: 'Vaciar chat' }))) return;
+    chatClear(gid).then(r => { setMsgs([]); setMore(false); setFirstUnread(null); toast(`Chat vaciado (${r.deleted} ${r.deleted === 1 ? 'mensaje' : 'mensajes'})`); window.dispatchEvent(new Event('sion-chat-changed')); }).catch(e => toast(e.message, 'error'));
+  };
   const toggleMute = () => chatMute(gid, !muted).then(r => { setMuted(r.muted); toast(r.muted ? 'Notificaciones de este grupo silenciadas' : 'Notificaciones de este grupo activadas'); window.dispatchEvent(new Event('sion-chat-changed')); }).catch(e => toast(e.message, 'error'));
 
   const members = data?.members || [];
@@ -183,6 +188,7 @@ export default function ChatPanel({ gid, variant = 'page', songs = [], onClose, 
       <div className="ch-title"><b>{data?.group?.name || 'Chat del grupo'}</b>
         <small>{typingNames.length ? <span className="ch-typing-txt">{typingNames.join(', ')} {typingNames.length > 1 ? 'están' : 'está'} escribiendo…</span>
           : <>{members.length} integrantes{online.length ? <> · <i className="ch-dot" /> {online.length} en el chat</> : null}</>}</small></div>
+      {isLeader && msgs.length > 0 && <button className="ch-ic" onClick={clearAll} title="Vaciar el chat (borra todos los mensajes del grupo)"><Eraser size={18} /></button>}
       <button className="ch-ic" onClick={toggleMute} title={muted ? 'Activar notificaciones del grupo' : 'Silenciar notificaciones del grupo'}>{muted ? <BellOff size={18} /> : <Bell size={18} />}</button>
       {onClose && <button className="ch-ic" onClick={onClose} title="Cerrar"><X size={19} /></button>}
     </header>

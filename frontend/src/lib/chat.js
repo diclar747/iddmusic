@@ -8,6 +8,7 @@ export const chatSend = (gid, body) => api(`/chat/${gid}/messages`, { method: 'P
 export const chatReact = (gid, id, emoji) => api(`/chat/${gid}/messages/${id}/react`, { method: 'POST', body: { emoji } });
 export const chatDelete = (gid, id) => api(`/chat/${gid}/messages/${id}`, { method: 'DELETE' });
 export const chatTyping = gid => api(`/chat/${gid}/typing`, { method: 'POST', body: {} }).catch(() => {});
+export const chatClear = gid => api(`/chat/${gid}/messages`, { method: 'DELETE' });
 export const chatMute = (gid, muted) => api(`/chat/${gid}/mute`, { method: 'POST', body: { muted } });
 export function chatRead(gid){
   return api(`/chat/${gid}/read`, { method: 'POST', body: {} }).then(() => window.dispatchEvent(new Event('sion-chat-changed'))).catch(() => {});

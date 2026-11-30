@@ -168,6 +168,18 @@ r.delete('/:gid/messages/:id', async (req, res) => {
   res.json(msg);
 });
 
+/** Vaciar el chat del grupo (solo líderes): borra todos los mensajes y fotos, para todos. */
+r.delete('/:gid/messages', async (req, res) => {
+  const { gid, role } = await checkGroup(req);
+  if (role !== 'leader') throw forbidden('Solo un líder del grupo puede vaciar el chat');
+  const files = await db.query('DELETE FROM group_chat_files WHERE group_id = $1 RETURNING storage_name', [gid]);
+  const q = await db.query('DELETE FROM group_messages WHERE group_id = $1', [gid]);
+  for (const f of files.rows) fs.promises.unlink(path.join(uploadDir, path.basename(f.storage_name))).catch(() => {});
+  broadcast(gid, 'cleared', { by: req.user.fullName || '' });
+  console.log(`[chat] ${req.user.fullName || req.user.email} vació el chat del grupo ${gid}: ${q.rowCount} mensajes, ${files.rowCount} fotos`);
+  res.json({ deleted: q.rowCount, files: files.rowCount });
+});
+
 /** Marcar como leído (al abrir el chat o al llegar mensajes con el chat abierto). */
 r.post('/:gid/read', async (req, res) => {
   const { gid } = await checkGroup(req);
