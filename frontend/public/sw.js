@@ -4,7 +4,7 @@
 // - Íconos e imágenes públicas: caché y se actualizan en segundo plano.
 // - /api/: nunca se guarda (datos siempre frescos y privados).
 // - Notificaciones push: versículo del día (al tocarla abre la app en esa pantalla).
-const VERSION = 'sion-v11';
+const VERSION = 'sion-v12';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/sion-logo.png', '/icons/sion-mark.png'];
 
 self.addEventListener('install', e => {

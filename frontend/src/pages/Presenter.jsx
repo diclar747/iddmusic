@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic, MessageCircle } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic, MessageCircle, MoreHorizontal } from 'lucide-react';
 import SongPicker from '../components/SongPicker.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import { useChatUnread, useOpenChatRequest } from '../lib/chat.js';
@@ -12,6 +12,7 @@ import BiblePanel from '../components/BiblePanel.jsx';
 import OutputPanel, { useCast } from '../components/OutputPanel.jsx';
 import MediaPanel from '../components/MediaPanel.jsx';
 import { castSend, musicCast, isCastReceiver, listenAsReceiver } from '../lib/cast.js';
+import { tvSend, onTvs } from '../lib/tv.js';
 import { publishLive, groupLiveList } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import { lyricSlides, parseChart, serializeChart, keyDistance, flatKey, transposeChord, transposeSections } from '../lib/chart.js';
@@ -75,6 +76,8 @@ export default function Presenter({ kind, id, query }){
   const [libGroup, setLibGroup] = useState(null);   // grupo cuya biblioteca de imágenes se usa
   const [screenOpen, setScreenOpen] = useState(false);
   const cast = useCast();
+  const [smartTvs, setSmartTvs] = useState([]);
+  useEffect(() => onTvs(setSmartTvs), []);
   const stageRef = useRef(null);
   const channel = useRef(null);
   const listRef = useRef(null);
@@ -170,7 +173,7 @@ export default function Presenter({ kind, id, query }){
     return () => {
       const s = settingsRef.current;
       const bye = { type: 'state', slide: standbySlide(s), theme: standbyThemeOf(s, themeById(s.theme), []), settings: s };
-      ch.postMessage(bye); castSend(bye);
+      ch.postMessage(bye); castSend(bye); tvSend(bye);
       ch.close();
     };
   }, []);
@@ -178,6 +181,7 @@ export default function Presenter({ kind, id, query }){
     stateMsg.current = { type: 'state', slide: live.slide, theme: live.theme, settings };
     channel.current?.postMessage(stateMsg.current);
     castSend(stateMsg.current); // Chromecast / TV
+    tvSend(stateMsg.current); // Smart TV vinculado por código
   }, [JSON.stringify(live.slide), live.theme, settings]);
   useEffect(() => { listRef.current?.querySelector('.sl.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [index]);
   // Después de reordenar o quitar canciones, seguir en la misma canción.
@@ -347,13 +351,14 @@ export default function Presenter({ kind, id, query }){
     if (added.length) { setSongs(l => [...l, ...added]); toast(added.length > 1 ? `${added.length} canciones abiertas` : `"${added[0].title}" abierta para proyectar`); }
     else if (texts.length) toast('No se encontró letra en el archivo', 'error');
   }
-  const outLabel = cast.status === 'connected' ? (screenOpen ? 'TV + proyector' : 'Transmitiendo') : screenOpen ? 'Proyector conectado' : 'Proyector / TV';
-  const live_ = cast.status === 'connected' || screenOpen;
+  const smartOn = smartTvs.some(t => t.online);
+  const outLabel = cast.status === 'connected' || smartOn ? (screenOpen ? 'TV + proyector' : 'Transmitiendo') : screenOpen ? 'Proyector conectado' : 'Proyector / TV';
+  const live_ = cast.status === 'connected' || screenOpen || smartOn;
   const counting = countActive(settings);
 
   return <div className="present-wrap">
     <header className="present-bar">
-      <a className="btn ghost-dark" href={backHref}><ArrowLeft size={16} /> Salir</a>
+      <a className="btn ghost-dark pb-back" href={backHref} title="Salir de la proyección"><ArrowLeft size={16} /> <span>Salir</span></a>
       <div className="pb-title"><b>{title}</b><small>{slides.length ? `${index + 1} / ${slides.length}` : 'Sin letra'} · {cur?.songTitle}</small></div>
       <div className="pb-actions">
         <button className={`btn ghost-dark ${panel === 'bible' ? 'on' : ''}`} onClick={() => togglePanel('bible')}><BookOpen size={16} /> Biblia</button>
@@ -373,6 +378,8 @@ export default function Presenter({ kind, id, query }){
         <WorkFullscreen />
         <button className={`btn ${live_ ? 'live' : 'gold'} ${panel === 'output' ? 'on' : ''}`} onClick={() => togglePanel('output')} title="Chromecast, Smart TV o proyector por HDMI"><Cast size={16} /> {outLabel}</button>
       </div>
+      {/* Teléfono: estado de la transmisión (los botones van en la barra de abajo). */}
+      <button className={`pb-out-pill ${live_ ? 'on' : ''}`} onClick={() => togglePanel('output')}><Cast size={15} /> {live_ ? outLabel : 'TV'}</button>
     </header>
     <div className={`present-body ${panel ? 'with-panel' : ''}`}>
       <aside className="setlist">
@@ -414,15 +421,15 @@ export default function Presenter({ kind, id, query }){
           <Stage slide={live.slide} theme={live.theme} settings={settings} />
         </div>
         <div className="present-controls">
-          <button className="btn big" onClick={() => go(-1)} disabled={index === 0 && !hold && !(override?.i > 0)}><ChevronLeft size={22} /> Anterior</button>
-          <button className={`btn big ${hold ? 'gold' : ''}`} onClick={() => setHold(h => !h)} title="Tecla B o el botón de pantalla en blanco del control"><Coffee size={18} /> {hold ? 'Volver a la letra' : 'Pantalla de espera'}</button>
+          <button className="btn big" onClick={() => go(-1)} disabled={index === 0 && !hold && !(override?.i > 0)}><ChevronLeft size={22} /> <span className="pc-txt">Anterior</span></button>
+          <button className={`btn big ${hold ? 'gold' : ''}`} onClick={() => setHold(h => !h)} title="Tecla B o el botón de pantalla en blanco del control"><Coffee size={18} /> <span className="pc-long">{hold ? 'Volver a la letra' : 'Pantalla de espera'}</span><span className="pc-short">{hold ? 'Letra' : 'Espera'}</span></button>
           <label className={`btn big count-pick ${counting ? 'gold' : ''}`} title="Cuenta regresiva en la pantalla de espera (proyector y TV)"><Timer size={18} />
             <select value="" onChange={e => { const v = e.target.value; e.target.value = ''; if (v === 'stop') stopCount(); else if (v) startCount(Number(v)); }}>
               <option value="">{counting ? 'Cuenta en curso' : 'Cuenta regresiva'}</option>
               {COUNT_MINUTES.map(m => <option key={m} value={m}>Empieza en {m} {m === 1 ? 'minuto' : 'minutos'}</option>)}
               {counting && <option value="stop">Detener la cuenta</option>}
             </select></label>
-          <button className="btn big primary" onClick={() => go(1)} disabled={(index >= slides.length - 1 && !hold && !override) || (!hold && !!override?.gallery && override.i >= override.items.length - 1)}>Siguiente <ChevronRight size={22} /></button>
+          <button className="btn big primary" onClick={() => go(1)} disabled={(index >= slides.length - 1 && !hold && !override) || (!hold && !!override?.gallery && override.i >= override.items.length - 1)}><span className="pc-txt">Siguiente</span> <ChevronRight size={22} /></button>
         </div>
         <div className="next-row">
           <div className="next-prev"><small>Sigue</small><div className="mini-stage"><Stage slide={nextView.slide} theme={nextView.theme} settings={settings} animate={false} /></div></div>
@@ -440,8 +447,28 @@ export default function Presenter({ kind, id, query }){
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
       {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
       {panel === 'chat' && chatGroup && <aside className="present-panel chat-side"><ChatPanel gid={chatGroup} variant="side" songs={songs || []} onClose={() => setPanel(null)} /></aside>}
+      {panel === 'more' && <aside className="present-panel more-sheet">
+        <div className="pp-head"><b><MoreHorizontal size={16} /> Más opciones</b><button className="icon-btn dark" onClick={() => setPanel(null)}><X size={16} /></button></div>
+        <button className="more-item" onClick={() => setPanel('style')}><Palette size={18} /><span><b>Plantilla</b><small>Fondo, letra y pantalla de espera</small></span></button>
+        {songs.length > 0 && <button className="more-item" onClick={() => setPanel('edit')}><PenLine size={18} /><span><b>Editar letra</b><small>Corregir sin salir de la proyección</small></span></button>}
+        <label className={`more-item ${counting ? 'on' : ''}`}><Timer size={18} /><span><b>{counting ? 'Cuenta regresiva en curso' : 'Cuenta regresiva'}</b><small>En la pantalla de espera del proyector y el TV</small></span>
+          <select value="" onChange={e => { const v = e.target.value; e.target.value = ''; if (v === 'stop') stopCount(); else if (v) startCount(Number(v)); setPanel(null); }}>
+            <option value="">Elegir…</option>
+            {COUNT_MINUTES.map(m => <option key={m} value={m}>Empieza en {m} {m === 1 ? 'minuto' : 'minutos'}</option>)}
+            {counting && <option value="stop">Detener la cuenta</option>}
+          </select></label>
+        <a className="more-item" href={backHref}><ArrowLeft size={18} /><span><b>Salir de la proyección</b><small>El proyector queda en la pantalla de espera</small></span></a>
+      </aside>}
+      {panel && <div className="pp-backdrop" onClick={() => setPanel(null)} />}
       {panel === 'output' && <OutputPanel screenOpen={screenOpen} liveGroup={liveGroup} groups={groups} onGroup={kind === 'free' ? chooseGroup : null} listeners={liveInfo?.owner ? liveInfo.listeners : null} onClose={() => setPanel(null)} />}
     </div>
+    {/* Teléfono: menú de abajo, como una app. */}
+    <nav className="present-tabbar">
+      {[['bible', BookOpen, 'Biblia'], ['text', MessageSquareText, 'Texto'], ['media', ImageIcon, 'Imágenes'], ['chat', MessageCircle, 'Chat'], ['output', Cast, live_ ? 'En vivo' : 'TV'], ['more', MoreHorizontal, 'Más']].map(([k, Icon, label]) =>
+        <button key={k} className={`${panel === k || (k === 'more' && ['style', 'edit'].includes(panel)) ? 'on' : ''} ${k === 'output' && live_ ? 'live' : ''}`}
+          onClick={() => { if (k === 'chat') { setChatGid(null); unread.clearPeek(); } togglePanel(k); }}>
+          <span className="tb-ic"><Icon size={21} />{k === 'chat' && unread.total > 0 && panel !== 'chat' && <em>{unread.total > 99 ? '99+' : unread.total}</em>}</span>{label}</button>)}
+    </nav>
   </div>;
 }
 

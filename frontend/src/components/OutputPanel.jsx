@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Cast, MonitorUp, X, RefreshCw, Monitor, Power, Tv, Info, Guitar, Copy, ExternalLink } from 'lucide-react';
 import { onCastState, startCast, stopCast, rescan, musicCast, deviceKind } from '../lib/cast.js';
-import { notice } from '../lib/dialog.jsx';
+import { notice, ask } from '../lib/dialog.jsx';
+import { onTvs, claimTv, unpairTv } from '../lib/tv.js';
 
 /** Estado de la transmisión (Chromecast) para cualquier componente. */
 export function useCast(){
@@ -71,6 +72,37 @@ function PhoneCast({ cast }){
   </>;
 }
 
+/** Smart TV (Samsung, LG, cualquiera con navegador): se abre sion.cd.com.py/tv y se escribe el código que muestra. */
+function SmartTv(){
+  const [list, setList] = useState([]);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => onTvs(setList), []);
+  const tvUrl = `${location.host}/tv`;
+  async function link(e){
+    e.preventDefault(); setErr(''); setBusy(true);
+    try { await claimTv(code.replace(/\D/g, ''), `TV ${list.length + 1}`); setCode(''); }
+    catch (x) { setErr(x.message); }
+    finally { setBusy(false); }
+  }
+  return <section className="out-sec">
+    <h4><Tv size={15} /> Smart TV (sin Chromecast)</h4>
+    {list.map(t => <div key={t.id} className="out-status tv-row"><span className={`dot ${t.online ? 'ok' : 'wait'}`} /><span>{t.name}: {t.online ? 'conectado, muestra lo que proyectás' : 'vinculado (el TV está apagado o sin internet)'}</span>
+      <button className="link-btn" onClick={async () => { if (await ask('¿Desconectar este TV? Va a mostrar un código nuevo.')) unpairTv(t.id); }}>Desconectar</button></div>)}
+    <ol className="tv-steps muted small">
+      <li>En el TV abrí el <b>navegador de internet</b> (Internet, Web Browser…).</li>
+      <li>Entrá a <code>{tvUrl}</code>: aparece un código de 6 números.</li>
+      <li>Escribilo acá:</li>
+    </ol>
+    <form className="tv-claim" onSubmit={link}>
+      <input inputMode="numeric" autoComplete="off" placeholder="123 456" value={code} maxLength={7} onChange={e => setCode(e.target.value.replace(/[^\d ]/g, ''))} />
+      <button className="btn gold sm" disabled={busy || code.replace(/\D/g, '').length !== 6}><Tv size={14} /> Conectar TV</button>
+    </form>
+    {err && <div className="bible-err">{err}</div>}
+  </section>;
+}
+
 /** Abre (o mueve) la ventana del proyector; si se indica una pantalla, la ocupa entera. */
 export function openScreenWindow(scr){
   const feat = scr ? `popup,left=${scr.availLeft},top=${scr.availTop},width=${scr.availWidth},height=${scr.availHeight}` : 'popup,width=1280,height=720';
@@ -128,6 +160,8 @@ export default function OutputPanel({ screenOpen, liveGroup, groups, onGroup, li
         <p className="muted small">Chrome busca los dispositivos de tu red y te muestra la lista: elegí el Chromecast o TV. La transmisión sigue activa aunque cambies de canción o de evento. También funciona desde el menú de Chrome <b>⋮ → Transmitir…</b></p>
       </> : <p className="muted small"><Info size={13} /> Para transmitir a Chromecast abrí SION Music en <b>Google Chrome</b> o <b>Microsoft Edge</b> (<code>{location.origin}</code>). Este navegador no tiene la función de transmitir.</p>}
     </section>
+
+    <SmartTv />
 
     <MusiciansOutput liveGroup={liveGroup} groups={groups} onGroup={onGroup} listeners={listeners} />
 

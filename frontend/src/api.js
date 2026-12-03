@@ -36,7 +36,10 @@ const blobCache = new Map();
 /** Descarga un archivo protegido y devuelve una URL local (blob:) reutilizable. */
 export async function protectedUrl(path){
   if (blobCache.has(path)) return blobCache.get(path);
-  const p = fetch('/api' + path, { headers: { Authorization: `Bearer ${session.token}` } })
+  // Smart TV vinculado por código (sin sesión): los fondos se piden por el canal del TV.
+  const tv = typeof window !== 'undefined' && window.__sionTv;
+  const bg = tv && path.match(/^\/files\/backgrounds\/([\w-]+)$/);
+  const p = (bg ? fetch(`/api/tv/${tv.id}/bg/${bg[1]}?s=${encodeURIComponent(tv.secret)}`) : fetch('/api' + path, { headers: { Authorization: `Bearer ${session.token}` } }))
     .then(r => { if (!r.ok) throw new ApiError(r.status, 'No se pudo abrir el archivo'); return r.blob(); })
     .then(b => URL.createObjectURL(b));
   blobCache.set(path, p);

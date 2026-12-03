@@ -13,6 +13,7 @@ import '@fontsource/montserrat/800.css';
 import './design.css';
 import './standby.css';
 import './chat.css';
+import './present-phone.css';
 import { session, api } from './api.js';
 import { useRoute, href } from './router.js';
 import { ToastProvider } from './ui.jsx';
@@ -30,6 +31,7 @@ import Profile from './pages/Profile.jsx';
 import Presenter, { ScreenWindow } from './pages/Presenter.jsx';
 import Musicians from './pages/Musicians.jsx';
 import { isCastReceiver } from './lib/cast.js';
+import TvScreen from './pages/TvScreen.jsx';
 import { hideSplash } from './lib/pwa.js';
 import { BrandMark, InstallButton } from './components/Brand.jsx';
 import TopBar, { NotificationBell, ModeButton, useChurch, churchLogo, churchFill, resetChurch } from './components/TopBar.jsx';
@@ -201,5 +203,7 @@ function App(){
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<ErrorBoundary><ToastProvider><App /><DialogHost /></ToastProvider></ErrorBoundary>);
+// sion.cd.com.py/tv: Smart TV vinculado por código (sin iniciar sesión).
+const isTvPage = /^\/tv\/?$/.test(location.pathname);
+createRoot(document.getElementById('root')).render(isTvPage ? <ErrorBoundary><TvScreen /></ErrorBoundary> : <ErrorBoundary><ToastProvider><App /><DialogHost /></ToastProvider></ErrorBoundary>);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => {});
