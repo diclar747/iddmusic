@@ -13,8 +13,15 @@ const MAX_MSG = 48 * 1024; // Chrome limita el tamaño de cada mensaje: los gran
 export const castSupported = () => typeof window !== 'undefined' && typeof window.PresentationRequest === 'function' && window.isSecureContext;
 // Teléfonos: Chrome de Android no dibuja páginas para el TV (Presentation API «1-UA», solo en computadora);
 // ahí se usa Google Cast: el teléfono elige el dispositivo y el Chromecast abre SION por su cuenta (receptor CAF).
-const isPhone = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-const isAndroidChrome = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) && !/EdgA|SamsungBrowser|OPR|Firefox/i.test(navigator.userAgent);
+// Las tablets Android abren Chrome en «modo computadora» (dicen Linux x86_64) y los iPad dicen Macintosh:
+// se reconocen por la pantalla táctil.
+const ua = () => typeof navigator !== 'undefined' ? navigator.userAgent : '';
+const touch = () => typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1;
+const androidTabletDesktop = () => /X11; Linux x86_64|Linux armv|Linux aarch64/.test(ua()) && !/CrOS/.test(ua()) && touch();
+const isAndroid = () => /Android/i.test(ua()) || androidTabletDesktop();
+const isPhone = () => /Android|iPhone|iPad|iPod/i.test(ua()) || androidTabletDesktop() || (/Macintosh/.test(ua()) && touch());
+const isAndroidChrome = () => isAndroid() && /Chrome\//.test(ua()) && !/EdgA|Edg\/|SamsungBrowser|OPR|Firefox/i.test(ua());
+export const deviceKind = () => /iPhone|iPad|iPod/i.test(ua()) || (/Macintosh/.test(ua()) && touch()) ? 'ios' : isAndroid() ? (/SamsungBrowser/.test(ua()) ? 'samsung' : isAndroidChrome() ? 'chrome' : 'android') : 'pc';
 const isCaf = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('caf') === '1';
 export const CAST_NS = 'urn:x-cast:py.com.cd.sion';
 export const isCastReceiver = () => !!navigator.presentation?.receiver || isCaf();
@@ -181,7 +188,7 @@ function createGoogleCaster(route, { enabled = true } = {}){
       if (!c) { if (state.configured === false) { state.error = ''; emit(); } return; }
       state.error = ''; emit();
       try { await c.requestSession(); }
-      catch (e) { if (e !== 'cancel' && e?.code !== 'cancel') { state.error = `No se pudo conectar (${e?.code || e?.message || e}).`; report('cast', `Google Cast: ${e?.code || e?.message || e}`); emit(); } }
+      catch (e) { const code = e?.code || e; if (code !== 'cancel') { state.error = code === 'receiver_unavailable' || state.available === false ? 'No apareció ningún Chromecast que pueda abrir SION. Mirá la ayuda de abajo.' : `No se pudo conectar (${e?.code || e?.message || e}).`; report('cast', `Google Cast: ${e?.code || e?.message || e}`); emit(); } }
     },
     stop(){ try { ctx?.endCurrentSession(true); } catch { /* */ } state.status = 'idle'; emit(); },
     rescan(){ ready = null; castCfg = null; prepare(); },

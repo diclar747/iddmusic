@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Cast, MonitorUp, X, RefreshCw, Monitor, Power, Tv, Info, Guitar, Copy, ExternalLink } from 'lucide-react';
-import { onCastState, startCast, stopCast, rescan, musicCast } from '../lib/cast.js';
+import { onCastState, startCast, stopCast, rescan, musicCast, deviceKind } from '../lib/cast.js';
 import { notice } from '../lib/dialog.jsx';
 
 /** Estado de la transmisión (Chromecast) para cualquier componente. */
@@ -36,7 +36,12 @@ function MusiciansOutput({ liveGroup, groups = [], onGroup, listeners }){
 
 /** Teléfono Android: Google Cast (el teléfono busca el Chromecast y el TV abre SION por su cuenta). */
 function PhoneCast({ cast }){
-  if (!cast.supported) return <p className="muted small"><Info size={13} /> Desde el teléfono se transmite con <b>Google Chrome en Android</b>. En iPhone, usá una computadora con Chrome o abrí SION en el navegador del Smart TV.</p>;
+  const kind = deviceKind();
+  if (!cast.supported) return <div className="out-setup">
+    <div className="out-status"><span className="dot off" />{kind === 'ios' ? 'iPhone y iPad no pueden transmitir a Chromecast desde el navegador' : 'Este navegador no puede transmitir a Chromecast'}</div>
+    {kind === 'ios' ? <p className="muted small">Apple no permite Google Cast en Safari ni en Chrome de iPhone/iPad. Proyectá desde una <b>computadora con Chrome</b> o desde un <b>teléfono o tablet Android con Chrome</b>; o abrí SION en el navegador del Smart TV.</p>
+      : <p className="muted small">Abrí SION en <b>Google Chrome</b> (no en {kind === 'samsung' ? 'Samsung Internet' : 'este navegador'}): copiá <code>{location.origin}</code> y pegalo en Chrome. Ahí vas a ver el botón para buscar el Chromecast.</p>}
+  </div>;
   if (cast.configured === false) return <div className="out-setup">
     <div className="out-status"><span className="dot off" />Falta un paso de configuración para transmitir desde el teléfono</div>
     <p className="muted small">El Chromecast necesita que SION esté registrado en <b>Google Cast</b> (se hace una sola vez, lo configura el administrador). Mientras tanto podés proyectar desde una computadora con Chrome, o desde el teléfono con <b>Transmitir pantalla</b> de Android (Ajustes rápidos), poniendo la pantalla de SION en grande.</p>
@@ -54,6 +59,15 @@ function PhoneCast({ cast }){
     </div>
     {cast.error && <div className="bible-err">{cast.error}</div>}
     <p className="muted small">El teléfono busca los Chromecast y Google TV de tu Wi-Fi y te muestra la lista. El TV abre la pantalla de SION y la seguís controlando desde acá.</p>
+    {cast.status !== 'connected' && (cast.available === false || cast.error) && <details className="out-help" open={!!cast.error}>
+      <summary>¿No aparece el Chromecast?</summary>
+      <ol className="muted small">
+        <li>El teléfono y el Chromecast tienen que estar en el <b>mismo Wi-Fi</b> (no datos móviles ni Wi-Fi de invitados).</li>
+        <li>Probá desde YouTube: si ahí tampoco aparece el ícono de transmitir, el problema es la red o el Chromecast (reinicialo).</li>
+        <li>Si en YouTube aparece y acá no: SION tiene que estar <b>publicado</b> en la consola de Google Cast (estado «Published»). Después de publicarlo puede tardar unos 15 minutos; reiniciá el Chromecast.</li>
+        <li>Mientras tanto: bajá la barra de Android → <b>Transmitir pantalla</b> (o Smart View), elegí el TV y abrí la pantalla de SION en grande.</li>
+      </ol>
+    </details>}
   </>;
 }
 
