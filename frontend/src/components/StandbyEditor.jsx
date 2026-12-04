@@ -4,7 +4,7 @@ import Stage from './Stage.jsx';
 import { api } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { setChurch } from './TopBar.jsx';
-import { THEMES, FONTS, themeById, prepareImage } from '../lib/themes.js';
+import { THEMES, FONTS, themeById, prepareImage, mediaThemeId } from '../lib/themes.js';
 import { LAYOUTS, MARK_STYLES, MARK_COLORS, PRESETS, VERSES, LAYOUT_TEXT, COUNT_STYLES, COUNT_MINUTES, countActive, applyDesign, standbySlide, churchStage, withChurchTexts, churchImageId, markColorOf, layoutOf } from '../lib/standby.js';
 import { ask } from '../lib/dialog.jsx';
 
@@ -66,7 +66,7 @@ export default function StandbyEditor({ value, onChange, church, uploaded = [], 
     THEMES.forEach(t => { if (!g.includes(t.group)) g.push(t.group); });
     return g;
   }, [uploaded.length, !!onUploadGroup]);
-  const [cat, setCat] = useState(() => value.standbyTheme?.startsWith('cimg:') ? CHURCH_IMGS : value.standbyTheme?.startsWith('img:') ? GROUP_IMGS : (themeById(value.standbyTheme).group || 'Iglesia'));
+  const [cat, setCat] = useState(() => value.standbyTheme?.startsWith('cimg:') ? CHURCH_IMGS : /^(img|vid):/.test(value.standbyTheme || '') ? GROUP_IMGS : (themeById(value.standbyTheme).group || 'Iglesia'));
 
   async function upload(files){
     const list = [...files].filter(f => f.type.startsWith('image/')).slice(0, 10);
@@ -94,7 +94,7 @@ export default function StandbyEditor({ value, onChange, church, uploaded = [], 
   // Las miniaturas de fondos no cambian con los textos: usan solo el logo/colores de la iglesia.
   const bgSettings = useMemo(() => ({ ...stageBase, standbyMark: value.standbyMark, standbyMarkColor: value.standbyMarkColor }), [stageBase, value.standbyMark, value.standbyMarkColor]);
   const bgList = cat === CHURCH_IMGS ? images.map(i => themeById(churchImageId(church, i), [], images))
-    : cat === GROUP_IMGS ? uploaded.map(b => themeById('img:' + b.id, uploaded))
+    : cat === GROUP_IMGS ? uploaded.map(b => themeById(mediaThemeId(b), uploaded))
     : THEMES.filter(t => t.group === cat);
   const color = markColorOf(value.standbyMarkColor, current);
   const textLabel = { bienvenida: 'Mensaje grande', versiculo: 'Versículo', cuenta: 'Texto sobre la cuenta', marco: 'Mensaje (opcional)', banda: 'Mensaje arriba (opcional)' }[layout];

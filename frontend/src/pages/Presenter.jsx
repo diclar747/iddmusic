@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic, MessageCircle, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, Timer, Coffee, X, Palette, Type, PenLine, MessageSquareText, Save, Radio, Trash2, BookOpen, Cast, Image as ImageIcon, FolderOpen, Upload, ArrowUp, ArrowDown, ListMusic, MessageCircle, MoreHorizontal, Play, Pause, RotateCcw, Volume2, VolumeX, Repeat, Film } from 'lucide-react';
 import SongPicker from '../components/SongPicker.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import { useChatUnread, useOpenChatRequest } from '../lib/chat.js';
@@ -13,10 +13,11 @@ import OutputPanel, { useCast } from '../components/OutputPanel.jsx';
 import MediaPanel from '../components/MediaPanel.jsx';
 import { castSend, musicCast, isCastReceiver, listenAsReceiver } from '../lib/cast.js';
 import { tvSend, onTvs } from '../lib/tv.js';
+import { isVideoItem } from '../lib/media.js';
 import { publishLive, groupLiveList } from '../lib/live.js';
 import { SONG_TEXT_ACCEPT, isSongText, readTextFile, songFromText } from '../lib/files.js';
 import { lyricSlides, parseChart, serializeChart, keyDistance, flatKey, transposeChord, transposeSections } from '../lib/chart.js';
-import { THEMES, FONTS, DEFAULT_SETTINGS, TEXT_COLORS, themeById, savedSettings } from '../lib/themes.js';
+import { THEMES, FONTS, DEFAULT_SETTINGS, TEXT_COLORS, themeById, savedSettings, mediaThemeId } from '../lib/themes.js';
 import { ask, askText } from '../lib/dialog.jsx';
 import StandbyEditor, { standbyThemeOf } from '../components/StandbyEditor.jsx';
 import { standbySlide, churchStage, withChurchTexts, applyDesign, designOf, churchImageId, countActive, timeTarget, COUNT_MINUTES } from '../lib/standby.js';
@@ -121,9 +122,11 @@ export default function Presenter({ kind, id, query }){
   // Cada canción puede tener su propia plantilla (como un PowerPoint por canción).
   const themeOfSong = si => { const id = songs?.[si]?.id; const t = id && settings.songThemes?.[id]; return t ? themeById(t, uploaded) : theme; };
   const live = hold ? { slide: sbSlide, theme: sbTheme, what: 'espera' }
-    : ov ? { slide: ov, theme, what: ov.bible ? 'biblia' : ov.kind === 'image' ? 'imagen' : 'texto' }
+    : ov ? { slide: ov, theme, what: ov.bible ? 'biblia' : ov.kind === 'image' || ov.kind === 'video' ? 'imagen' : 'texto' }
     : !cur || cur.kind === 'blank' ? { slide: sbSlide, theme: sbTheme, what: 'pausa' } : { slide: cur, theme: themeOfSong(cur.song), what: 'cancion' };
   const ovNext = override?.items[override.i + 1];
+  // Video en el proyector: reproducir/pausa, desde el inicio, sonido, repetir (los cambios viajan con la diapositiva).
+  const patchOv = p => setOverride(o => o ? { ...o, items: o.items.map((x, i) => i === o.i ? { ...x, ...p } : x) } : o);
   const nextView = ovNext ? { slide: ovNext, theme } : !nextSlide || nextSlide.kind === 'blank' ? { slide: sbSlide, theme: sbTheme } : { slide: nextSlide, theme: themeOfSong(nextSlide.song) };
 
   const go = useCallback(d => {
@@ -324,7 +327,7 @@ export default function Presenter({ kind, id, query }){
   if (error) return <div className="present-wrap"><ErrorBox error={error} /><a href={backHref}>Volver</a></div>;
   if (!songs) return <div className="present-wrap"><Spinner /></div>;
   const songStarts = slides.map((s, i) => [s, i]).filter(([s, i]) => i === 0 || slides[i - 1].song !== s.song);
-  const liveLabel = { espera: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', pausa: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', texto: 'Texto libre', imagen: `Imagen${override?.items.length > 1 ? ` ${override.i + 1} de ${override.items.length}` : ''} · ${ov?.name || ''}`, biblia: `${ov?.reference}${override?.items.length > 1 ? ` (${override.i + 1}/${override.items.length})` : ''}`, cancion: cur?.songTitle }[live.what];
+  const liveLabel = { espera: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', pausa: countActive(settings) ? 'Cuenta regresiva' : 'Pantalla de espera', texto: 'Texto libre', imagen: `${ov?.kind === 'video' ? 'Video' : 'Imagen'}${override?.items.length > 1 ? ` ${override.i + 1} de ${override.items.length}` : ''} · ${ov?.name || ''}`, biblia: `${ov?.reference}${override?.items.length > 1 ? ` (${override.i + 1}/${override.items.length})` : ''}`, cancion: cur?.songTitle }[live.what];
   async function addSong(songId){
     if (!songId) return;
     try { const s = await api(`/songs/${songId}`); setSongs(list => [...list, s]); toast(`"${s.title}" agregada a esta proyección`); } catch (e) { toast(e.message, 'error'); }
@@ -421,6 +424,13 @@ export default function Presenter({ kind, id, query }){
         <div className="stage-frame" ref={stageRef} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); go(e.clientX - r.left > r.width / 3 ? 1 : -1); }}>
           <Stage slide={live.slide} theme={live.theme} settings={settings} />
         </div>
+        {live.what === 'imagen' && ov?.kind === 'video' && <div className="video-ctl">
+          <span className="vc-name"><Film size={14} /> {ov.name}</span>
+          <button className={ov.play === false ? 'gold' : ''} onClick={() => patchOv({ play: ov.play === false })}>{ov.play === false ? <><Play size={16} /> Reproducir</> : <><Pause size={16} /> Pausa</>}</button>
+          <button onClick={() => patchOv({ seq: (ov.seq || 0) + 1, play: true })} title="Volver a empezar el video"><RotateCcw size={16} /> Desde el inicio</button>
+          <button className={ov.muted ? 'off' : ''} onClick={() => patchOv({ muted: !ov.muted })} title="Sonido en el proyector y el TV (esta vista previa va siempre muda)">{ov.muted ? <><VolumeX size={16} /> Sin sonido</> : <><Volume2 size={16} /> Con sonido</>}</button>
+          <button className={ov.loop ? 'on' : ''} onClick={() => patchOv({ loop: !ov.loop })} title="Repetir el video al terminar"><Repeat size={16} /> Repetir</button>
+        </div>}
         <div className="present-controls">
           <button className="btn big" onClick={() => go(-1)} disabled={index === 0 && !hold && !(override?.i > 0)}><ChevronLeft size={22} /> <span className="pc-txt">Anterior</span></button>
           <button className={`btn big ${hold ? 'gold' : ''}`} onClick={() => setHold(h => !h)} title="Tecla B o el botón de pantalla en blanco del control"><Coffee size={18} /> <span className="pc-long">{hold ? 'Volver a la letra' : 'Pantalla de espera'}</span><span className="pc-short">{hold ? 'Letra' : 'Espera'}</span></button>
@@ -443,8 +453,8 @@ export default function Presenter({ kind, id, query }){
       {panel === 'bible' && <BiblePanel liveRef={ov?.bible ? ov.reference : null} onProject={(items, i) => { setOverride({ items, i }); setHold(false); }} onClose={() => setPanel(null)} />}
       {panel === 'text' && <TextPanel override={override} setOverride={o => { setOverride(o ? { items: [o], i: 0 } : null); setHold(false); }} theme={theme} settings={settings} onClose={() => setPanel(null)} />}
       {panel === 'media' && <MediaPanel groups={groups} libGroup={libGroup} setLibGroup={setLibGroup} items={uploaded} folders={mediaFolders} reload={loadImages} settings={settings} set={set}
-        liveImageId={ov?.kind === 'image' ? ov.imageId : null} liveIndex={override?.gallery ? override.i : null} liveCount={override?.gallery ? override.items.length : 0}
-        onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
+        liveImageId={ov?.kind === 'image' || ov?.kind === 'video' ? ov.imageId : null} liveIndex={override?.gallery ? override.i : null} liveCount={override?.gallery ? override.items.length : 0}
+        onProject={(b, list = [b]) => { setOverride({ items: list.map(x => isVideoItem(x) ? { kind: 'video', imageId: x.id, name: x.original_name, play: true, muted: false, loop: false, seq: 0 } : { kind: 'image', imageId: x.id, name: x.original_name }), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
       {panel === 'style' && <StylePanel settings={settings} raw={rawSettings} church={church} set={set} reset={() => setSettings(DEFAULT_SETTINGS)} theme={theme} uploaded={uploaded} song={cur && songs[cur.song]} openMedia={() => setPanel('media')} onCount={startCount} onClose={() => setPanel(null)} />}
       {panel === 'chat' && chatGroup && <aside className="present-panel chat-side"><ChatPanel gid={chatGroup} variant="side" songs={songs || []} onClose={() => setPanel(null)} /></aside>}
@@ -588,7 +598,7 @@ function StylePanel({ settings, raw, church, set, reset, theme, uploaded, openMe
     {cat === 'Imágenes de la iglesia' && !churchImgs.length && <p className="muted small">La librería de la iglesia está vacía. Se sube desde «Pantalla de espera → Fondo → Imágenes de la iglesia» o en Mi iglesia.</p>}
     {(cat === 'Todas' || cat === 'Mis imágenes') && <>
       {cat === 'Todas' && <h4>Mis imágenes</h4>}
-      {uploaded.length > 0 && <div className="theme-grid">{uploaded.map(b => <Thumb key={b.id} t={themeById('img:' + b.id, uploaded)} />)}</div>}
+      {uploaded.length > 0 && <div className="theme-grid">{uploaded.map(b => <Thumb key={b.id} t={themeById(mediaThemeId(b), uploaded)} />)}</div>}
       <button className="btn ghost-dark sm" onClick={openMedia}><Upload size={14} /> Subir imágenes de la computadora</button>
     </>}
     <label className="pp-row"><span>Color del texto</span><select value={settings.textColor} onChange={e => set({ textColor: e.target.value })}>{TEXT_COLORS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
@@ -636,7 +646,7 @@ export function ScreenWindow(){
   }, []);
   const toggleFs = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); setHint(false); };
   return <div className="screen-window" onDoubleClick={toggleFs}>
-    <Stage slide={state.slide} theme={state.theme} settings={state.settings} />
+    <Stage slide={state.slide} theme={state.theme} settings={state.settings} sound />
     {hint && <div className="screen-hint">Arrastrá esta ventana al proyector y hacé <b>doble clic</b> para pantalla completa{!connected && <><br />Esperando la ventana de control…</>}</div>}
   </div>;
 }

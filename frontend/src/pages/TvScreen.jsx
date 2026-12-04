@@ -37,7 +37,7 @@ export default function TvScreen(){
     const s = savedSettings();
     const st = state || { slide: standbySlide(s), theme: standbyThemeOf(s, themeById(s.theme), []), settings: s };
     return <div className="screen-window tv-screen" onDoubleClick={toggleFs} onClick={() => { if (!document.fullscreenElement) toggleFs(); }}>
-      <Stage slide={st.slide} theme={st.theme} settings={st.settings} />
+      <Stage slide={st.slide} theme={st.theme} settings={st.settings} sound />
       {!state && <div className="screen-hint">Conectado{info.by ? ` con ${info.by}` : ''}. Esperando la proyección…</div>}
     </div>;
   }

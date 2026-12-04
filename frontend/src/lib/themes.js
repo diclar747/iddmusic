@@ -320,11 +320,19 @@ export function savedSettings(){
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('idd_present') || '{}') }; } catch { return DEFAULT_SETTINGS; }
 }
 
+/** Id de plantilla para un archivo de la biblioteca: img:… (imagen) o vid:… (video). */
+export const mediaThemeId = b => (/^video\//.test(b?.mime_type || '') ? 'vid:' : 'img:') + b.id;
+
 export function themeById(id, uploaded = [], churchImages = []){
   // Imagen de la librería de la iglesia (pública: la ve también el TV sin sesión).
   if (id?.startsWith('cimg:')) {
     const imgId = id.split(':')[2];
     return { id, name: churchImages.find(i => i.id === imgId)?.name || 'Imagen de la iglesia', group: 'Imágenes de la iglesia', imageSrc: churchImageSrc(id), bg: '#000', color: '#fff', overlay: 0.35 };
+  }
+  // Video de la biblioteca del grupo como fondo animado (sin sonido, en bucle).
+  if (id?.startsWith('vid:')) {
+    const bg = uploaded.find(b => 'vid:' + b.id === id);
+    return { id, name: bg?.original_name || 'Video', group: 'Imágenes del grupo', videoId: id.slice(4), bg: '#000', color: '#fff', overlay: 0.35 };
   }
   if (id?.startsWith('img:')) {
     const bg = uploaded.find(b => 'img:' + b.id === id);

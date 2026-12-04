@@ -5,6 +5,7 @@ import { auth } from '../middleware/auth.js';
 import { isUuid, notFound } from '../lib/http.js';
 import { requireMember } from '../lib/access.js';
 import { uploadDir } from '../lib/uploads.js';
+import { mediaLink } from '../lib/mediaLink.js';
 
 const r = Router();
 r.use(auth);
@@ -23,6 +24,15 @@ r.get('/:id', async (req, res) => {
   if (!q.rowCount) throw notFound('Archivo no encontrado');
   await requireMember(req.user, q.rows[0].group_id);
   send(res, q.rows[0]);
+});
+
+/** Enlace firmado para reproducir un video (o descargar un archivo) de la biblioteca. */
+r.get('/backgrounds/:id/link', async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound('Archivo no encontrado');
+  const q = await db.query('SELECT group_id FROM group_backgrounds WHERE id=$1', [req.params.id]);
+  if (!q.rowCount) throw notFound('Archivo no encontrado');
+  await requireMember(req.user, q.rows[0].group_id);
+  res.json({ url: mediaLink(req.params.id) });
 });
 
 /** Fondo de proyección del grupo. */

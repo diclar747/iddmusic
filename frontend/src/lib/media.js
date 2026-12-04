@@ -3,10 +3,11 @@ import { api, session, ApiError } from '../api.js';
 import { prepareImage } from './themes.js';
 
 /** POST con progreso de subida (fetch no lo informa). onProgress recibe 0..1. */
-function xhr(path, form, { onProgress, responseType = 'json', signal } = {}){
+function xhr(path, form, { onProgress, responseType = 'json', signal, method = 'POST', type } = {}){
   return new Promise((ok, fail) => {
     const x = new XMLHttpRequest();
-    x.open('POST', '/api' + path);
+    x.open(method, '/api' + path);
+    if (type) x.setRequestHeader('Content-Type', type);
     if (session.token) x.setRequestHeader('Authorization', `Bearer ${session.token}`);
     x.responseType = responseType;
     x.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
@@ -28,6 +29,42 @@ function xhr(path, form, { onProgress, responseType = 'json', signal } = {}){
 export const isImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name);
 export const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 export const isOffice = f => /\.(pptx?|ppsx?|odp|key)$/i.test(f.name);
+const VIDEO_TYPES = { mp4: 'video/mp4', m4v: 'video/x-m4v', webm: 'video/webm', mov: 'video/quicktime' };
+export const videoMime = f => (/^video\/(mp4|webm|quicktime|x-m4v)$/.test(f.type) && f.type) || VIDEO_TYPES[(f.name.match(/\.(\w+)$/) || [])[1]?.toLowerCase()] || null;
+export const isVideo = f => /^video\//.test(f.type) || !!videoMime(f);
+export const isVideoItem = b => /^video\//.test(b?.mime_type || '');
+
+/** Sube un video por partes de 8 MB (los envíos grandes los corta el proxy). onProgress 0..1. */
+export async function uploadVideo(groupId, file, { folderId, position, onProgress, signal } = {}){
+  const mime = videoMime(file);
+  if (!mime) throw new Error(`"${file.name}": formato de video no admitido. Usá MP4 (el más compatible), WEBM o MOV.`);
+  const start = await api(`/groups/${groupId}/videos`, { method: 'POST', body: { name: file.name, size: file.size, mime, folder_id: folderId || null, position: position ?? null } });
+  let off = 0, row = null;
+  try {
+    while (off < file.size) {
+      if (signal?.aborted) throw Object.assign(new Error('Cancelado'), { name: 'AbortError' });
+      const part = file.slice(off, off + start.chunk);
+      const base = off;
+      const d = await xhr(`/groups/${groupId}/videos/${start.uid}?offset=${off}`, part, { method: 'PUT', type: 'application/octet-stream', signal,
+        onProgress: p => onProgress?.((base + p * part.size) / file.size) });
+      off += part.size;
+      if (d?.id) row = d;
+    }
+  } catch (e) { api(`/groups/${groupId}/videos/${start.uid}`, { method: 'DELETE' }).catch(() => {}); throw e; }
+  return row;
+}
+
+/** Enlace para reproducir un video (el TV vinculado por código usa su propio canal). */
+const links = new Map();
+export function videoUrl(id){
+  const tv = typeof window !== 'undefined' && window.__sionTv;
+  if (tv) return Promise.resolve(`/api/tv/${tv.id}/bg/${id}?s=${encodeURIComponent(tv.secret)}`);
+  const hit = links.get(id);
+  if (hit && hit.t > Date.now() - 6 * 3600e3) return hit.p;
+  const p = api(`/files/backgrounds/${id}/link`).then(d => d.url);
+  links.set(id, { p, t: Date.now() }); p.catch(() => links.delete(id));
+  return p;
+}
 export const baseName = n => n.replace(/\.[^.]+$/, '');
 
 /** Sube una imagen (ya preparada) a la biblioteca del grupo. */
@@ -83,7 +120,7 @@ export async function importFiles(groupId, files, { folderId = null, startPos = 
   const list = [...files];
   const out = { images: 0, folders: [] };
   // Peso de cada archivo en la barra: las presentaciones valen más (conversión + varias páginas).
-  const weights = list.map(f => isImage(f) ? 1 : isPdf(f) ? 4 : 6);
+  const weights = list.map(f => isVideo(f) ? Math.max(2, Math.min(12, f.size / 20e6)) : isImage(f) ? 1 : isPdf(f) ? 4 : 6);
   const total = weights.reduce((a, b) => a + b, 0) || 1;
   let done = 0;
   const pct = frac => Math.min(100, Math.round(((done + frac) / total) * 100));
@@ -92,7 +129,10 @@ export async function importFiles(groupId, files, { folderId = null, startPos = 
     if (signal?.aborted) break;
     const f = list[i], w = weights[i];
     const title = list.length > 1 ? `${f.name} (${i + 1} de ${list.length})` : f.name;
-    if (isImage(f)) {
+    if (isVideo(f)) {
+      await uploadVideo(groupId, f, { folderId, position: folderId ? pos++ : null, signal, onProgress: p => report({ title, step: `Subiendo el video… ${Math.round(p * 100)}%`, pct: pct(p * w) }) });
+      out.images++; out.videos = (out.videos || 0) + 1;
+    } else if (isImage(f)) {
       report({ title, step: 'Preparando la imagen…', pct: pct(0) });
       const img = await prepareImage(f);
       await uploadImage(groupId, img, { folderId, position: folderId ? pos++ : null, signal, onProgress: p => report({ title, step: 'Subiendo…', pct: pct(p * w) }) });
@@ -125,7 +165,7 @@ export async function importFiles(groupId, files, { folderId = null, startPos = 
       } finally { doc.close(); }
       if (folderId) pos = p0 + doc.pages;
     } else {
-      throw new Error(`"${f.name}": formato no admitido. Usá imágenes, PDF o PowerPoint.`);
+      throw new Error(`"${f.name}": formato no admitido. Usá imágenes, videos, PDF o PowerPoint.`);
     }
     done += w;
     report({ title, step: 'Listo', pct: pct(0) });

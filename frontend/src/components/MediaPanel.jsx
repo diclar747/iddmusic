@@ -1,9 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderOpen, Folder, FolderPlus, X, Upload, Trash2, Radio, ArrowLeft, Pencil, Play, Presentation, FileText, CheckSquare, Square, ImageOff, MoreVertical, FolderInput, Download, Image as ImageIcon, Coffee, Star } from 'lucide-react';
+import { FolderOpen, Folder, FolderPlus, X, Upload, Trash2, Radio, ArrowLeft, Pencil, Play, Presentation, FileText, CheckSquare, Square, ImageOff, MoreVertical, FolderInput, Download, Image as ImageIcon, Coffee, Star, Film } from 'lucide-react';
 import { api, protectedUrl } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { ask, askText } from '../lib/dialog.jsx';
-import { importFiles, isImage, isPdf, isOffice } from '../lib/media.js';
+import { importFiles, isImage, isPdf, isOffice, isVideo, isVideoItem, videoUrl } from '../lib/media.js';
+import { mediaThemeId } from '../lib/themes.js';
+
+function VideoThumb({ id, onClick, title, onBroken }){
+  const [url, setUrl] = useState(null);
+  const [len, setLen] = useState('');
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { let ok = true; videoUrl(id).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
+  const fail = () => { setBroken(true); onBroken?.(id); };
+  const meta = e => { const d = e.currentTarget.duration; if (isFinite(d)) setLen(`${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`); };
+  if (broken) return <button className="mi-img broken" onClick={onClick} title="El archivo de este video ya no está en el servidor: conviene eliminarlo"><ImageOff size={22} /><small>No disponible</small></button>;
+  return <button className="mi-img vid" onClick={onClick} title={title}>
+    {url && <video src={`${url}#t=1`} muted playsInline preload="metadata" onLoadedMetadata={meta} onError={fail} />}
+    <span className="mi-vbadge"><Film size={11} /> Video{len && ` · ${len}`}</span>
+  </button>;
+}
 
 function Thumb({ id, onClick, title, onBroken }){
   const [url, setUrl] = useState(null);
@@ -20,7 +35,7 @@ const byDate = (a, b) => String(a.created_at).localeCompare(String(b.created_at)
 const byPos = (a, b) => (a.position ?? 1e9) - (b.position ?? 1e9) || byName(a, b);
 const sortImages = (list, sort) => [...list].sort(sort === 'recientes' ? (a, b) => byDate(b, a) : sort === 'subida' ? byDate : byName);
 const FolderIcon = ({ kind, size = 22 }) => kind === 'pptx' ? <Presentation size={size} /> : kind === 'pdf' ? <FileText size={size} /> : <Folder size={size} />;
-const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/bmp,application/pdf,.pdf,.pptx,.ppt,.ppsx,.pps,.odp';
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/bmp,video/mp4,video/webm,video/quicktime,.mp4,.m4v,.webm,.mov,application/pdf,.pdf,.pptx,.ppt,.ppsx,.pps,.odp';
 
 /** Archivos para proyectar: carpetas, imágenes, PDF y PowerPoint. También fondos, pantalla de espera y logo. */
 export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, folders = [], reload, settings, set, liveImageId, liveIndex, liveCount, onProject, onClear, onClose }){
@@ -45,8 +60,8 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
   async function add(list){
     const files = [...list];
     if (!files.length) return;
-    const bad = files.find(f => !isImage(f) && !isPdf(f) && !isOffice(f));
-    if (bad) { toast(`"${bad.name}": usá imágenes (JPG, PNG, WEBP), PDF o PowerPoint`, 'error'); return; }
+    const bad = files.find(f => !isImage(f) && !isVideo(f) && !isPdf(f) && !isOffice(f));
+    if (bad) { toast(`"${bad.name}": usá imágenes (JPG, PNG, WEBP), videos (MP4, WEBM, MOV), PDF o PowerPoint`, 'error'); return; }
     if (!libGroup) { toast('Necesitás pertenecer a un grupo para guardar archivos', 'error'); return; }
     abort.current = new AbortController();
     setJob({ title: files.length > 1 ? `${files.length} archivos` : files[0].name, step: 'Empezando…', pct: 0 });
@@ -56,7 +71,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
       setJob(j => ({ ...j, step: 'Listo', pct: 100 }));
       await reload();
       const n = out.images;
-      toast(out.folders.length === 1 && !folder ? `"${out.folders[0].name}": ${n} ${n === 1 ? 'diapositiva' : 'diapositivas'} listas para proyectar` : `${n} ${n === 1 ? 'imagen agregada' : 'imágenes agregadas'}`);
+      toast(out.folders.length === 1 && !folder ? `"${out.folders[0].name}": ${n} ${n === 1 ? 'diapositiva' : 'diapositivas'} listas para proyectar` : out.videos === n ? (n === 1 ? 'Video agregado: listo para proyectar' : `${n} videos agregados`) : `${n} ${n === 1 ? 'archivo agregado' : 'archivos agregados'}`);
       if (out.folders.length === 1 && !folder) setFolder(out.folders[0].id);
     } catch (e) {
       if (e.name !== 'AbortError') toast(e.message, 'error'); else toast('Importación cancelada; lo que ya se subió quedó guardado');
@@ -116,12 +131,12 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
   }
   async function download(b){
     try {
-      const url = await protectedUrl(`/files/backgrounds/${b.id}`);
+      const url = isVideoItem(b) ? (await videoUrl(b.id)) + '&dl=1' : await protectedUrl(`/files/backgrounds/${b.id}`);
       const a = document.createElement('a'); a.href = url; a.download = b.original_name || 'imagen.jpg'; document.body.appendChild(a); a.click(); a.remove();
     } catch (e) { toast(e.message, 'error'); }
   }
   const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const imgId = b => 'img:' + b.id;
+  const imgId = b => mediaThemeId(b);
   const moveTargets = [{ id: '', name: 'Sin carpeta' }, ...folders].filter(f => (f.id || null) !== folder);
 
   return <aside className="present-panel media-panel" onClick={() => menu && setMenu(null)}>
@@ -148,7 +163,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
     </div> : <div className={`media-drop ${drag ? 'over' : ''}`} onClick={() => input.current?.click()}
       onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}>
       <Upload size={22} /><b>{folder ? `Subir a "${cur?.name || 'esta carpeta'}"` : 'Subir o importar archivos'}</b>
-      <small className="muted">Imágenes, <b>PDF</b> o <b>PowerPoint</b> · arrastralos acá o tocá para buscarlos{!folder && <><br />Cada PDF o PowerPoint queda en su propia carpeta, una imagen por diapositiva</>}</small>
+      <small className="muted">Imágenes, <b>videos</b>, <b>PDF</b> o <b>PowerPoint</b> · arrastralos acá o tocá para buscarlos{!folder && <><br />Cada PDF o PowerPoint queda en su propia carpeta, una imagen por diapositiva</>}</small>
     </div>}
     <input ref={input} type="file" hidden multiple accept={ACCEPT} onChange={e => { add(e.target.files); e.target.value = ''; }} />
 
@@ -179,7 +194,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
 
     {items.length ? <div className="media-grid">{items.map((b, n) => <div key={b.id} className={`media-item ${liveImageId === b.id ? 'live' : ''} ${sel?.has(b.id) ? 'picked' : ''}`}>
       <div className="mi-wrap">
-        <Thumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />
+        {isVideoItem(b) ? <VideoThumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar el video" /> : <Thumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />}
         {sel && <button className="mi-check" onClick={() => toggle(b.id)}>{sel.has(b.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>}
         {liveImageId === b.id && <span className="mi-live"><Radio size={11} /> En vivo</span>}
       </div>
@@ -194,7 +209,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
             <hr />
             <button className={settings.theme === imgId(b) ? 'on' : ''} onClick={() => { set({ theme: imgId(b), overlay: null }); setMenu(null); }}><ImageIcon size={14} /> Fondo de la letra</button>
             <button className={settings.standbyTheme === imgId(b) ? 'on' : ''} onClick={() => { set({ standbyTheme: imgId(b) }); setMenu(null); }}><Coffee size={14} /> Fondo de la pantalla de espera</button>
-            <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => { set({ logoImage: settings.logoImage === b.id ? '' : b.id }); setMenu(null); }}><Star size={14} /> {settings.logoImage === b.id ? 'Dejar de usar como logo' : 'Usar como logo'}</button>
+            {!isVideoItem(b) && <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => { set({ logoImage: settings.logoImage === b.id ? '' : b.id }); setMenu(null); }}><Star size={14} /> {settings.logoImage === b.id ? 'Dejar de usar como logo' : 'Usar como logo'}</button>}
             <hr />
             {moveTargets.length > 0 && <label className="mi-menu-move"><FolderInput size={14} /> Mover a otra carpeta<select value="" onChange={e => { const v = e.target.value; if (v !== '') moveMany([b.id], v === '-' ? null : v); }}>
               <option value="">Elegir carpeta</option>{moveTargets.map(f => <option key={f.id || '-'} value={f.id || '-'}>{f.name}</option>)}</select></label>}

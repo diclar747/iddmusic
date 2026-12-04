@@ -94,3 +94,25 @@
 .media-panel .mi-menu button.danger svg{color:#ff8a8f}
 .media-panel .mi-menu-note{margin:4px 6px 6px;font-size:12.5px;color:#f2a7a7;line-height:1.4}
 .media-item .mi-acts .mi-more.on{background:var(--gold);color:#1b1404}
+
+/* =================== Videos =================== */
+.stage-video video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.stage-bgvideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;pointer-events:none}
+.stage-unmute{position:absolute;left:50%;bottom:6cqh;transform:translateX(-50%);z-index:4;border:0;border-radius:999px;padding:1.6cqh 3.2cqh;background:#000c;color:#fff;font:inherit;font-size:3.2cqh;font-weight:700;cursor:pointer;box-shadow:0 1cqh 4cqh #000a}
+.video-ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;width:min(100%,900px);padding:8px 10px;border-radius:14px;background:#ffffff0a;border:1px solid #ffffff1a}
+.video-ctl .vc-name{display:inline-flex;align-items:center;gap:6px;color:#c9d4e3;font-size:13px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto}
+.video-ctl .vc-name svg{color:var(--gold-2);flex:none}
+.video-ctl button{display:inline-flex;align-items:center;gap:6px;border:1px solid #ffffff22;background:#ffffff10;color:#fff;border-radius:10px;padding:8px 12px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.video-ctl button:hover{background:#ffffff1e}
+.video-ctl button.gold{background:var(--gold);border-color:var(--gold);color:#1b1404}
+.video-ctl button.on{background:color-mix(in srgb,var(--gold) 28%,transparent);border-color:var(--gold-2);color:var(--gold-2)}
+.video-ctl button.off{color:#ff9a9e;border-color:#ff9a9e66}
+@media (max-width:760px){
+  .video-ctl{padding:6px;gap:6px;border-radius:12px}
+  .video-ctl .vc-name{display:none}
+  .video-ctl button{flex:1;justify-content:center;padding:8px 4px;font-size:12px;gap:4px}
+}
+/* Miniatura de video en Archivos */
+.media-item .mi-img.vid{position:relative;padding:0;overflow:hidden}
+.media-item .mi-img.vid video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.mi-vbadge{position:absolute;left:6px;bottom:6px;display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:#000b;color:#fff;font-size:10.5px;font-weight:700;pointer-events:none}

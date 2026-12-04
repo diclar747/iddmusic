@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { protectedUrl } from '../api.js';
+import { videoUrl } from '../lib/media.js';
 import { FONTS } from '../lib/themes.js';
 import { markColorOf, LAYOUT_TEXT, LAYOUT_REF, layoutOf, timeTarget } from '../lib/standby.js';
 
@@ -51,6 +52,45 @@ function MediaSlide({ imageId }){
   const url = useImage(imageId);
   if (!url) return null;
   return <div className="stage-media"><div className="sm-back" style={{ backgroundImage: `url(${url})` }} /><img src={url} alt="" /></div>;
+}
+
+function useVideoUrl(id){
+  const [url, setUrl] = useState(null);
+  useEffect(() => { let ok = true; setUrl(null); if (id) videoUrl(id).then(u => ok && setUrl(u)).catch(() => {}); return () => { ok = false; }; }, [id]);
+  return url;
+}
+
+/**
+ * Video proyectado. slide: { imageId, play, muted, loop, seq }. Con `sound` (proyector, TV) suena; la vista previa
+ * va muda. `still` (miniaturas, músicos) muestra solo un cuadro, sin descargar el video.
+ * Si el navegador no deja arrancar con sonido, arranca mudo y avisa: un toque en la pantalla lo activa.
+ */
+function VideoSlide({ slide, sound, still }){
+  const url = useVideoUrl(slide.imageId);
+  const ref = useRef(null);
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => { const v = ref.current; if (v && url && !still) { try { v.currentTime = 0; } catch { /* */ } } }, [slide.seq, url, still]);
+  useEffect(() => {
+    const v = ref.current; if (!v || !url || still) return;
+    v.loop = !!slide.loop;
+    v.muted = !sound || !!slide.muted;
+    if (slide.play === false) { v.pause(); return; }
+    v.play().catch(() => { if (!v.muted) { v.muted = true; setBlocked(true); v.play().catch(() => {}); } });
+  }, [url, slide.play, slide.muted, slide.loop, slide.seq, sound, still]);
+  if (!url) return null;
+  const unmute = () => { const v = ref.current; if (v) { v.muted = !!slide.muted; v.play().catch(() => {}); } setBlocked(false); };
+  return <div className="stage-media stage-video">
+    <video ref={ref} src={still ? `${url}#t=1` : url} playsInline muted preload={still ? 'metadata' : 'auto'} />
+    {blocked && sound && <button className="stage-unmute" onClick={unmute}>🔇 Tocá acá para activar el sonido</button>}
+  </div>;
+}
+
+/** Video de fondo (plantilla vid:…): mudo, en bucle; quieto en las miniaturas. */
+function BgVideo({ id, still }){
+  const url = useVideoUrl(id);
+  if (!url) return null;
+  return still ? <video className="stage-bgvideo" src={`${url}#t=1`} muted playsInline preload="metadata" />
+    : <video className="stage-bgvideo" src={url} muted playsInline autoPlay loop preload="auto" />;
 }
 
 /** Reloj que se actualiza cada medio segundo (cada pantalla usa su propio reloj). */
@@ -149,7 +189,8 @@ function Standby({ slide, settings, animate, light }){
  * Diapositiva proyectada. Escala con el contenedor (unidades cqh), igual en la vista previa y en el proyector.
  * slide.kind: 'title' | 'lyrics' | 'text' | 'standby' | 'image' | 'blank'
  */
-export default function Stage({ slide, theme, settings, black, className = '', animate = true }){
+export default function Stage({ slide, theme, settings, black, className = '', animate = true, sound = false }){
+  const still = !animate;
   const img = useImage(theme.imageId);
   const font = FONTS[settings.font] || FONTS.moderna;
   const overlay = settings.overlay ?? theme.overlay ?? 0;
@@ -157,7 +198,8 @@ export default function Stage({ slide, theme, settings, black, className = '', a
   const key = slide ? JSON.stringify(slide) : 'empty';
   const isStandby = slide?.kind === 'standby';
   const layout = isStandby ? (slide.layout || layoutOf({ standbyMode: slide.mode })) : null;
-  const isImage = slide?.kind === 'image';
+  const isVideo = slide?.kind === 'video';
+  const isImage = slide?.kind === 'image' || isVideo;
   const textLines = slide?.kind === 'text' ? slide.lines.filter(l => l.trim()) : [];
   // Texto libre / versículos: se achica según la cantidad de líneas y de caracteres para que siempre entre.
   const chars = textLines.join(' ').length;
@@ -171,10 +213,12 @@ export default function Stage({ slide, theme, settings, black, className = '', a
   const imgUrl = theme.imageSrc || img;
   return <div className={`stage ${theme.anim ? 'anim' : ''} ${light ? 'light' : ''} ${className}`} style={{ backgroundColor: isColor ? theme.bg : '#000', backgroundImage: isColor ? 'none' : theme.bg, backgroundSize: theme.anim ? '300% 300%' : 'cover', backgroundPosition: 'center', color: textColor }}>
     {imgUrl && <div className="stage-img" style={{ backgroundImage: `url(${imgUrl})` }} />}
+    {theme.videoId && !isImage && <BgVideo id={theme.videoId} still={still} />}
     {(isStandby ? (theme.overlay ?? 0) : overlay) > 0 && <div className="stage-overlay" style={{ background: `rgba(0,0,0,${isStandby ? theme.overlay : overlay})` }} />}
     {!isImage && <Deco deco={theme.deco} settings={settings} />}
     {showLogoBg && <div className="stage-wm"><Mark size="86cqh" settings={settings} /></div>}
-    {isImage && !black && <MediaSlide key={slide.imageId} imageId={slide.imageId} />}
+    {isImage && !black && !isVideo && <MediaSlide key={slide.imageId} imageId={slide.imageId} />}
+    {isVideo && !black && <VideoSlide key={slide.imageId} slide={slide} sound={sound} still={still} />}
     {isStandby && !black && <Standby key={key} slide={slide} settings={settings} animate={animate} light={!!theme.light} />}
     {slide && !black && !isImage && !isStandby && <div key={key} className={`stage-text pos-${settings.position} ${animate ? 'fade' : ''}`} style={{ fontFamily: font.css, fontWeight: font.weight }}>
       {slide.kind === 'title' ? <>

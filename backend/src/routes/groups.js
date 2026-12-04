@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import db, { tx } from '../db.js';
@@ -7,7 +7,8 @@ import { bad, clean, isUuid, notFound, normPhone } from '../lib/http.js';
 import { isSuper, requireLeader, requireMember } from '../lib/access.js';
 import { audit } from '../lib/audit.js';
 import { friendlyPassword } from '../lib/passwords.js';
-import { imageUpload, removeStored } from '../lib/uploads.js';
+import { imageUpload, removeStored, uploadDir } from '../lib/uploads.js';
+import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
@@ -188,6 +189,51 @@ r.patch('/:id/backgrounds/:bgId', async (req, res) => {
   const q = await db.query(`UPDATE group_backgrounds SET ${sets.join(',')} WHERE id=$${vals.length - 1} AND group_id=$${vals.length} RETURNING id, original_name, folder_id`, vals);
   if (!q.rowCount) throw notFound('Imagen no encontrada');
   res.json(q.rows[0]);
+});
+
+/* ---------- Videos: se suben por partes (los envíos grandes los corta el proxy) ---------- */
+const VIDEO_EXT = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov', 'video/x-m4v': '.m4v' };
+const MAX_VIDEO = 1024 * 1024 * 1024; // 1 GB
+const CHUNK = 8 * 1024 * 1024;
+const videoUploads = new Map(); // uid → { group, user, file, size, got, mime, name, folder, pos, seen }
+setInterval(() => {
+  for (const [uid, u] of videoUploads) if (Date.now() - u.seen > 3600e3) { videoUploads.delete(uid); fs.promises.unlink(u.file).catch(() => {}); }
+}, 600e3).unref();
+r.post('/:id/videos', async (req, res) => {
+  await requireMember(req.user, req.params.id);
+  const { name, mime, folder_id, position } = req.body || {};
+  const size = Number(req.body?.size);
+  if (!VIDEO_EXT[mime]) throw bad('Formato de video no admitido: usá MP4 (el más compatible), WEBM o MOV');
+  if (!(size > 0)) throw bad('El video está vacío');
+  if (size > MAX_VIDEO) throw bad('El video pasa de 1 GB. Achicalo (por ejemplo exportándolo en 1080p) y volvé a subirlo.');
+  const folder = await folderOf(req.params.id, folder_id || null);
+  const uid = crypto.randomUUID();
+  const file = path.join(uploadDir, uid + VIDEO_EXT[mime]);
+  await fs.promises.writeFile(file, Buffer.alloc(0));
+  const pos = position !== undefined && position !== null && position !== '' && Number.isInteger(Number(position)) ? Number(position) : null;
+  videoUploads.set(uid, { group: req.params.id, user: req.user.id, file, size, got: 0, mime, name: clean(name, 200) || 'video', folder, pos, seen: Date.now() });
+  res.status(201).json({ uid, chunk: CHUNK });
+});
+r.put('/:id/videos/:uid', express.raw({ type: () => true, limit: CHUNK + 1024 * 1024 }), async (req, res) => {
+  const u = videoUploads.get(req.params.uid);
+  if (!u || u.group !== req.params.id || u.user !== req.user.id) throw notFound('La subida venció: volvé a elegir el video');
+  const offset = Number(req.query.offset);
+  if (offset !== u.got) return res.status(409).json({ error: 'Parte fuera de orden', got: u.got });
+  const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!body.length || u.got + body.length > u.size) throw bad('Parte del video inválida');
+  await fs.promises.appendFile(u.file, body);
+  u.got += body.length; u.seen = Date.now();
+  if (u.got < u.size) return res.json({ got: u.got });
+  videoUploads.delete(req.params.uid);
+  const q = await db.query('INSERT INTO group_backgrounds(group_id,storage_name,original_name,mime_type,uploaded_by,folder_id,position) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id, original_name, mime_type, created_at, folder_id, position',
+    [u.group, path.basename(u.file), u.name, u.mime, u.user, u.folder, u.pos]);
+  console.log(`[video] ${req.user.email}: ${u.name} · ${Math.round(u.size / 1048576)} MB`);
+  res.status(201).json(q.rows[0]);
+});
+r.delete('/:id/videos/:uid', async (req, res) => {
+  const u = videoUploads.get(req.params.uid);
+  if (u && u.user === req.user.id) { videoUploads.delete(req.params.uid); fs.promises.unlink(u.file).catch(() => {}); }
+  res.json({ ok: true });
 });
 
 /* ---------- Carpetas de archivos ---------- */
