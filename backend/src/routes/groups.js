@@ -245,7 +245,7 @@ r.post('/:id/convert', async (req, res, next) => {
       finally { clearTimeout(t); }
       if (!out.ok) { console.warn(`[convertir] ${out.status} ${(await out.text()).slice(0, 300)}`); throw bad('No se pudo convertir la presentación. Abrila en PowerPoint, guardala como PDF y subí el PDF.'); }
       const buf = Buffer.from(await out.arrayBuffer());
-      console.log(`[convertir] ${req.user.email}: ${req.file.originalname} · ${Math.round(req.file.size / 1024)} KB → PDF ${Math.round(buf.length / 1024)} KB`);
+      console.log(`[convertir] ${req.user.email}: ${Buffer.from(req.file.originalname, 'latin1').toString('utf8')} · ${Math.round(req.file.size / 1024)} KB → PDF ${Math.round(buf.length / 1024)} KB`);
       res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' }).send(buf);
     } catch (e) { next(e); }
     finally { if (tmp) fs.promises.unlink(tmp).catch(() => {}); }

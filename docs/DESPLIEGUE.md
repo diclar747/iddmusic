@@ -135,3 +135,17 @@ y luego `npm --prefix backend run admin -- --email ...`.
 - No hace falta configurar nada: las claves VAPID se generan en el primer arranque y quedan guardadas en la base (`app_settings`). Opcional: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `PUSH_TZ`, `PUSH_HOUR`.
 - Si el servidor estuvo apagado a las 6:00, envía apenas arranca (hasta las 11:00). Se envía una sola vez por día.
 - En iPhone/iPad solo funciona con la app instalada (Compartir → Agregar a inicio), iOS 16.4 o superior.
+
+## Conversor de PowerPoint (Archivos → importar .pptx)
+
+SION pasa las presentaciones a PDF con **Gotenberg** (LibreOffice), en un contenedor aparte que solo se ve
+desde la red interna del sitio (sin puertos públicos). El navegador convierte después el PDF en una imagen
+por diapositiva. Los PDF no lo necesitan.
+
+```bash
+docker run -d --name sion-office --restart unless-stopped --network cd_sites_net --memory 2g --cpus 2 \
+  gotenberg/gotenberg:8 gotenberg --api-timeout=180s --libreoffice-restart-after=20
+```
+
+La API lo busca en `http://sion-office:3000` (cambiable con `OFFICE_CONVERTER_URL`). Si está apagado, al subir
+un PowerPoint se avisa que se guarde como PDF. Límite: 95 MB por presentación.
