@@ -14,6 +14,7 @@ import './design.css';
 import './standby.css';
 import './chat.css';
 import './present-phone.css';
+import './files.css';
 import { session, api } from './api.js';
 import { useRoute, href } from './router.js';
 import { ToastProvider } from './ui.jsx';

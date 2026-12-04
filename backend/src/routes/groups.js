@@ -8,6 +8,12 @@ import { isSuper, requireLeader, requireMember } from '../lib/access.js';
 import { audit } from '../lib/audit.js';
 import { friendlyPassword } from '../lib/passwords.js';
 import { imageUpload, removeStored } from '../lib/uploads.js';
+import fs from 'fs';
+import os from 'os';
+import multer from 'multer';
+
+// Presentaciones para convertir: se guardan un momento en /tmp y se borran después.
+const officeUpload = multer({ dest: os.tmpdir(), limits: { fileSize: 95 * 1024 * 1024, files: 1 } });
 
 const r = Router();
 r.use(auth);
@@ -149,8 +155,10 @@ r.get('/:id/activity', async (req, res) => {
 /* ---------- Fondos de proyección ---------- */
 r.get('/:id/backgrounds', async (req, res) => {
   await requireMember(req.user, req.params.id);
-  const q = await db.query('SELECT id, original_name, mime_type, created_at FROM group_backgrounds WHERE group_id=$1 ORDER BY created_at DESC', [req.params.id]);
-  res.json({ items: q.rows });
+  const q = await db.query('SELECT id, original_name, mime_type, created_at, folder_id, position FROM group_backgrounds WHERE group_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  const f = await db.query(`SELECT f.id, f.name, f.kind, f.created_at, (SELECT count(*)::int FROM group_backgrounds b WHERE b.folder_id=f.id) files
+    FROM media_folders f WHERE f.group_id=$1 ORDER BY lower(f.name)`, [req.params.id]);
+  res.json({ items: q.rows, folders: f.rows });
 });
 r.post('/:id/backgrounds', async (req, res, next) => {
   await requireMember(req.user, req.params.id);
@@ -158,10 +166,89 @@ r.post('/:id/backgrounds', async (req, res, next) => {
     try {
       if (err) throw err;
       if (!req.file) throw bad('Subí una imagen JPG, PNG o WEBP');
-      const q = await db.query('INSERT INTO group_backgrounds(group_id,storage_name,original_name,mime_type,uploaded_by) VALUES($1,$2,$3,$4,$5) RETURNING id, original_name, mime_type, created_at',
-        [req.params.id, req.file.filename, req.file.originalname.slice(0, 200), req.file.mimetype, req.user.id]);
+      let folder = null;
+      try { folder = await folderOf(req.params.id, req.body?.folder_id || null); } catch (e) { removeStored(req.file.filename); throw e; }
+      const p = req.body?.position;
+      const pos = p !== undefined && p !== '' && Number.isInteger(Number(p)) ? Number(p) : null;
+      const q = await db.query('INSERT INTO group_backgrounds(group_id,storage_name,original_name,mime_type,uploaded_by,folder_id,position) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id, original_name, mime_type, created_at, folder_id, position',
+        [req.params.id, req.file.filename, String(req.body?.name || Buffer.from(req.file.originalname, 'latin1').toString('utf8')).slice(0, 200), req.file.mimetype, req.user.id, folder, pos]);
       res.status(201).json(q.rows[0]);
     } catch (e) { next(e); }
+  });
+});
+/** Mover a otra carpeta (folder_id null = sin carpeta) o renombrar. */
+r.patch('/:id/backgrounds/:bgId', async (req, res) => {
+  await requireMember(req.user, req.params.id);
+  if (!isUuid(req.params.bgId)) throw notFound('Imagen no encontrada');
+  const sets = [], vals = [];
+  if ('folder_id' in (req.body || {})) { vals.push(await folderOf(req.params.id, req.body.folder_id || null)); sets.push(`folder_id=$${vals.length}`); }
+  if (req.body?.name) { vals.push(clean(req.body.name, 200)); sets.push(`original_name=$${vals.length}`); }
+  if (!sets.length) throw bad('Nada para cambiar');
+  vals.push(req.params.bgId, req.params.id);
+  const q = await db.query(`UPDATE group_backgrounds SET ${sets.join(',')} WHERE id=$${vals.length - 1} AND group_id=$${vals.length} RETURNING id, original_name, folder_id`, vals);
+  if (!q.rowCount) throw notFound('Imagen no encontrada');
+  res.json(q.rows[0]);
+});
+
+/* ---------- Carpetas de archivos ---------- */
+const folderName = v => { const n = clean(v, 120); if (!n) throw bad('Poné un nombre a la carpeta'); return n; };
+async function folderOf(groupId, fid){
+  if (!fid) return null;
+  if (!isUuid(fid)) throw notFound('Carpeta no encontrada');
+  const q = await db.query('SELECT id FROM media_folders WHERE id=$1 AND group_id=$2', [fid, groupId]);
+  if (!q.rowCount) throw notFound('Carpeta no encontrada');
+  return fid;
+}
+r.post('/:id/folders', async (req, res) => {
+  await requireMember(req.user, req.params.id);
+  const kind = ['pptx', 'pdf'].includes(req.body?.kind) ? req.body.kind : 'folder';
+  const q = await db.query('INSERT INTO media_folders(group_id,name,kind,created_by) VALUES($1,$2,$3,$4) RETURNING id, name, kind, created_at',
+    [req.params.id, folderName(req.body?.name), kind, req.user.id]);
+  res.status(201).json({ ...q.rows[0], files: 0 });
+});
+r.patch('/:id/folders/:fid', async (req, res) => {
+  await requireMember(req.user, req.params.id);
+  await folderOf(req.params.id, req.params.fid);
+  const q = await db.query('UPDATE media_folders SET name=$1 WHERE id=$2 RETURNING id, name, kind', [folderName(req.body?.name), req.params.fid]);
+  res.json(q.rows[0]);
+});
+/** Borra la carpeta con sus imágenes (?keep=1 deja las imágenes sueltas en la biblioteca). */
+r.delete('/:id/folders/:fid', async (req, res) => {
+  await requireMember(req.user, req.params.id);
+  await folderOf(req.params.id, req.params.fid);
+  let removed = 0;
+  if (req.query.keep !== '1') {
+    const q = await db.query('DELETE FROM group_backgrounds WHERE folder_id=$1 AND group_id=$2 RETURNING storage_name', [req.params.fid, req.params.id]);
+    q.rows.forEach(x => removeStored(x.storage_name)); removed = q.rowCount;
+  }
+  await db.query('DELETE FROM media_folders WHERE id=$1', [req.params.fid]);
+  res.json({ ok: true, removed });
+});
+
+/** PowerPoint (o Word/Keynote/ODP) → PDF con el conversor interno (Gotenberg). El navegador pasa el PDF a imágenes. */
+const OFFICE_URL = process.env.OFFICE_CONVERTER_URL || 'http://sion-office:3000';
+r.post('/:id/convert', async (req, res, next) => {
+  await requireMember(req.user, req.params.id);
+  officeUpload.single('file')(req, res, async err => {
+    const tmp = req.file?.path;
+    try {
+      if (err) throw err.code === 'LIMIT_FILE_SIZE' ? bad('El archivo pasa de 95 MB. Guardalo como PDF en PowerPoint y subí el PDF.') : err;
+      if (!req.file) throw bad('Elegí una presentación de PowerPoint (.pptx o .ppt)');
+      const ext = (req.file.originalname.match(/\.(pptx|ppt|pps|ppsx|odp|key|docx|doc)$/i) || [])[1];
+      if (!ext) throw bad('Formato no admitido: subí .pptx, .ppt, .ppsx u .odp');
+      const form = new FormData();
+      form.append('files', await fs.openAsBlob(tmp), `presentacion.${ext.toLowerCase()}`);
+      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 170000);
+      let out;
+      try { out = await fetch(`${OFFICE_URL}/forms/libreoffice/convert`, { method: 'POST', body: form, signal: ctrl.signal }); }
+      catch { throw Object.assign(new Error('El conversor de PowerPoint no responde. Probá de nuevo en un minuto o subí la presentación como PDF.'), { status: 503 }); }
+      finally { clearTimeout(t); }
+      if (!out.ok) { console.warn(`[convertir] ${out.status} ${(await out.text()).slice(0, 300)}`); throw bad('No se pudo convertir la presentación. Abrila en PowerPoint, guardala como PDF y subí el PDF.'); }
+      const buf = Buffer.from(await out.arrayBuffer());
+      console.log(`[convertir] ${req.user.email}: ${req.file.originalname} · ${Math.round(req.file.size / 1024)} KB → PDF ${Math.round(buf.length / 1024)} KB`);
+      res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' }).send(buf);
+    } catch (e) { next(e); }
+    finally { if (tmp) fs.promises.unlink(tmp).catch(() => {}); }
   });
 });
 r.delete('/:id/backgrounds/:bgId', async (req, res) => {

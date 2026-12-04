@@ -72,6 +72,7 @@ export default function Presenter({ kind, id, query }){
   const [allSongs, setAllSongs] = useState(null);
   const [panel, setPanel] = useState(null);         // 'style' | 'edit' | 'text' | 'bible' | 'media' | 'output'
   const [uploaded, setUploaded] = useState([]);
+  const [mediaFolders, setMediaFolders] = useState([]);
   const [groups, setGroups] = useState([]);
   const [libGroup, setLibGroup] = useState(null);   // grupo cuya biblioteca de imágenes se usa
   const [screenOpen, setScreenOpen] = useState(false);
@@ -103,7 +104,7 @@ export default function Presenter({ kind, id, query }){
   }, [kind, id]);
   useEffect(() => { api('/groups').then(d => setGroups(d.items)).catch(() => {}); }, []);
   useEffect(() => { if (groupId) setLibGroup(groupId); }, [groupId]);
-  const loadImages = useCallback(() => libGroup ? api(`/groups/${libGroup}/backgrounds`).then(d => setUploaded(d.items)).catch(() => {}) : Promise.resolve(), [libGroup]);
+  const loadImages = useCallback(() => libGroup ? api(`/groups/${libGroup}/backgrounds`).then(d => { setUploaded(d.items); setMediaFolders(d.folders || []); }).catch(() => {}) : Promise.resolve(), [libGroup]);
   useEffect(() => { loadImages(); }, [loadImages]);
   useEffect(() => { localStorage.setItem('idd_present', JSON.stringify(rawSettings)); }, [rawSettings]);
 
@@ -364,7 +365,7 @@ export default function Presenter({ kind, id, query }){
         <button className={`btn ghost-dark ${panel === 'bible' ? 'on' : ''}`} onClick={() => togglePanel('bible')}><BookOpen size={16} /> Biblia</button>
         {songs.length > 0 && <button className={`btn ghost-dark ${panel === 'edit' ? 'on' : ''}`} onClick={() => togglePanel('edit')}><PenLine size={16} /> Editar letra</button>}
         <button className={`btn ghost-dark ${panel === 'text' ? 'on' : ''}`} onClick={() => togglePanel('text')}><MessageSquareText size={16} /> Texto libre</button>
-        <button className={`btn ghost-dark ${panel === 'media' ? 'on' : ''}`} onClick={() => togglePanel('media')}><ImageIcon size={16} /> Imágenes</button>
+        <button className={`btn ghost-dark ${panel === 'media' ? 'on' : ''}`} onClick={() => togglePanel('media')}><FolderOpen size={16} /> Archivos</button>
         <button className={`btn ghost-dark ${panel === 'style' ? 'on' : ''}`} onClick={() => togglePanel('style')}><Palette size={16} /> Plantilla</button>
         <span className="chat-btn-wrap">
           <button className={`btn ghost-dark chat-btn ${panel === 'chat' ? 'on' : ''} ${unread.total > 0 && panel !== 'chat' ? 'has-unread' : ''}`} onClick={() => { setChatGid(null); togglePanel('chat'); unread.clearPeek(); }}
@@ -441,7 +442,7 @@ export default function Presenter({ kind, id, query }){
       {panel === 'edit' && <EditPanel songs={songs} current={cur?.song ?? 0} onSave={saveSong} onClose={() => setPanel(null)} />}
       {panel === 'bible' && <BiblePanel liveRef={ov?.bible ? ov.reference : null} onProject={(items, i) => { setOverride({ items, i }); setHold(false); }} onClose={() => setPanel(null)} />}
       {panel === 'text' && <TextPanel override={override} setOverride={o => { setOverride(o ? { items: [o], i: 0 } : null); setHold(false); }} theme={theme} settings={settings} onClose={() => setPanel(null)} />}
-      {panel === 'media' && <MediaPanel groups={groups} libGroup={libGroup} setLibGroup={setLibGroup} items={uploaded} reload={loadImages} settings={settings} set={set}
+      {panel === 'media' && <MediaPanel groups={groups} libGroup={libGroup} setLibGroup={setLibGroup} items={uploaded} folders={mediaFolders} reload={loadImages} settings={settings} set={set}
         liveImageId={ov?.kind === 'image' ? ov.imageId : null} liveIndex={override?.gallery ? override.i : null} liveCount={override?.gallery ? override.items.length : 0}
         onProject={(b, list = [b]) => { setOverride({ items: list.map(x => ({ kind: 'image', imageId: x.id, name: x.original_name })), i: Math.max(0, list.findIndex(x => x.id === b.id)), gallery: true }); setHold(false); }}
         onClear={() => setOverride(null)} onClose={() => setPanel(null)} />}
@@ -464,7 +465,7 @@ export default function Presenter({ kind, id, query }){
     </div>
     {/* Teléfono: menú de abajo, como una app. */}
     <nav className="present-tabbar">
-      {[['bible', BookOpen, 'Biblia'], ['text', MessageSquareText, 'Texto'], ['media', ImageIcon, 'Imágenes'], ['chat', MessageCircle, 'Chat'], ['output', Cast, live_ ? 'En vivo' : 'TV'], ['more', MoreHorizontal, 'Más']].map(([k, Icon, label]) =>
+      {[['bible', BookOpen, 'Biblia'], ['text', MessageSquareText, 'Texto'], ['media', FolderOpen, 'Archivos'], ['chat', MessageCircle, 'Chat'], ['output', Cast, live_ ? 'En vivo' : 'TV'], ['more', MoreHorizontal, 'Más']].map(([k, Icon, label]) =>
         <button key={k} className={`${panel === k || (k === 'more' && ['style', 'edit'].includes(panel)) ? 'on' : ''} ${k === 'output' && live_ ? 'live' : ''}`}
           onClick={() => { if (k === 'chat') { setChatGid(null); unread.clearPeek(); } togglePanel(k); }}>
           <span className="tb-ic"><Icon size={21} />{k === 'chat' && unread.total > 0 && panel !== 'chat' && <em>{unread.total > 99 ? '99+' : unread.total}</em>}</span>{label}</button>)}

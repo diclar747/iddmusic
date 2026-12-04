@@ -1,79 +1,181 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image as ImageIcon, X, Upload, Trash2, Radio, Loader2 } from 'lucide-react';
+import { FolderOpen, Folder, FolderPlus, X, Upload, Trash2, Radio, ArrowLeft, Pencil, Play, Presentation, FileText, CheckSquare, Square, ImageOff, MoreVertical, FolderInput } from 'lucide-react';
 import { api, protectedUrl } from '../api.js';
 import { useToast } from '../ui.jsx';
-import { prepareImage } from '../lib/themes.js';
-import { ask } from '../lib/dialog.jsx';
+import { ask, askText } from '../lib/dialog.jsx';
+import { importFiles, isImage, isPdf, isOffice } from '../lib/media.js';
 
-/** Sube imágenes de la computadora a la biblioteca del grupo (quedan para todos los integrantes). */
-export async function uploadImages(groupId, files){
-  const out = [];
-  for (const f of files) {
-    const form = new FormData(); form.append('file', await prepareImage(f));
-    out.push(await api(`/groups/${groupId}/backgrounds`, { method: 'POST', form }));
-  }
-  return out;
-}
-
-function Thumb({ id, onClick, title }){
+function Thumb({ id, onClick, title, onBroken }){
   const [url, setUrl] = useState(null);
-  useEffect(() => { protectedUrl(`/files/backgrounds/${id}`).then(setUrl).catch(() => {}); }, [id]);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { let ok = true; protectedUrl(`/files/backgrounds/${id}`).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
+  if (broken) return <button className="mi-img broken" onClick={onClick} title="El archivo de esta imagen ya no está en el servidor: conviene eliminarla"><ImageOff size={22} /><small>No disponible</small></button>;
   return <button className="mi-img" style={{ backgroundImage: url ? `url(${url})` : 'none' }} onClick={onClick} title={title} />;
 }
 
-/** Imágenes: proyectar a pantalla completa (avisos, flyers, fotos), usar de fondo, de pantalla de espera o como logo. */
-// Orden de la galería: también es el orden en que se pasan las imágenes con «Siguiente» (prédicas: Diapositiva1, 2, 3… 10).
+// Orden de las imágenes sueltas: también es el orden en que se pasan con «Siguiente».
 const SORTS = { nombre: 'Por nombre (1, 2, 3…)', subida: 'Como se subieron', recientes: 'Más recientes primero' };
 const byName = (a, b) => a.original_name.localeCompare(b.original_name, 'es', { numeric: true, sensitivity: 'base' });
 const byDate = (a, b) => String(a.created_at).localeCompare(String(b.created_at)) || byName(a, b);
+const byPos = (a, b) => (a.position ?? 1e9) - (b.position ?? 1e9) || byName(a, b);
 const sortImages = (list, sort) => [...list].sort(sort === 'recientes' ? (a, b) => byDate(b, a) : sort === 'subida' ? byDate : byName);
+const FolderIcon = ({ kind, size = 22 }) => kind === 'pptx' ? <Presentation size={size} /> : kind === 'pdf' ? <FileText size={size} /> : <Folder size={size} />;
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/bmp,application/pdf,.pdf,.pptx,.ppt,.ppsx,.pps,.odp';
 
-export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, reload, settings, set, liveImageId, liveIndex, liveCount, onProject, onClear, onClose }){
+/** Archivos para proyectar: carpetas, imágenes, PDF y PowerPoint. También fondos, pantalla de espera y logo. */
+export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, folders = [], reload, settings, set, liveImageId, liveIndex, liveCount, onProject, onClear, onClose }){
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [folder, setFolder] = useState(null);
   const [sort, setSort] = useState(() => { try { return localStorage.getItem('idd_media_sort') || 'nombre'; } catch { return 'nombre'; } });
   useEffect(() => { try { localStorage.setItem('idd_media_sort', sort); } catch { /* */ } }, [sort]);
-  const items = useMemo(() => sortImages(raw, sort), [raw, sort]);
-  // Proyectar una imagen arma la secuencia con toda la galería, en el orden que se ve.
-  const project = b => onProject(b, items);
+  useEffect(() => { setFolder(null); setSel(null); }, [libGroup]);
+  const cur = folders.find(f => f.id === folder) || null;
+  const items = useMemo(() => folder ? raw.filter(b => b.folder_id === folder).sort(byPos) : sortImages(raw.filter(b => !b.folder_id || !folders.some(f => f.id === b.folder_id)), sort), [raw, folders, folder, sort]);
+  const [sel, setSel] = useState(null);          // null = sin modo selección; Set con ids
+  const [menu, setMenu] = useState(null);        // id de la imagen con el menú abierto
+  const [job, setJob] = useState(null);          // { title, step, pct }
+  const abort = useRef(null);
   const [drag, setDrag] = useState(false);
   const input = useRef(null);
+  const busy = !!job;
+
+  const project = b => onProject(b, items);
   async function add(list){
-    const files = [...list].filter(f => f.type.startsWith('image/'));
-    if (!files.length) { toast('Elegí imágenes (JPG, PNG o WEBP)', 'error'); return; }
-    if (!libGroup) { toast('Necesitás pertenecer a un grupo para guardar imágenes', 'error'); return; }
-    setBusy(true);
-    try { const up = await uploadImages(libGroup, files); toast(up.length > 1 ? `${up.length} imágenes agregadas` : 'Imagen agregada'); await reload(); }
-    catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+    const files = [...list];
+    if (!files.length) return;
+    const bad = files.find(f => !isImage(f) && !isPdf(f) && !isOffice(f));
+    if (bad) { toast(`"${bad.name}": usá imágenes (JPG, PNG, WEBP), PDF o PowerPoint`, 'error'); return; }
+    if (!libGroup) { toast('Necesitás pertenecer a un grupo para guardar archivos', 'error'); return; }
+    abort.current = new AbortController();
+    setJob({ title: files.length > 1 ? `${files.length} archivos` : files[0].name, step: 'Empezando…', pct: 0 });
+    try {
+      const startPos = folder ? Math.max(-1, ...items.map(b => b.position ?? -1)) + 1 : 0;
+      const out = await importFiles(libGroup, files, { folderId: folder, startPos, report: setJob, signal: abort.current.signal });
+      setJob(j => ({ ...j, step: 'Listo', pct: 100 }));
+      await reload();
+      const n = out.images;
+      toast(out.folders.length === 1 && !folder ? `"${out.folders[0].name}": ${n} ${n === 1 ? 'diapositiva' : 'diapositivas'} listas para proyectar` : `${n} ${n === 1 ? 'imagen agregada' : 'imágenes agregadas'}`);
+      if (out.folders.length === 1 && !folder) setFolder(out.folders[0].id);
+    } catch (e) {
+      if (e.name !== 'AbortError') toast(e.message, 'error'); else toast('Importación cancelada; lo que ya se subió quedó guardado');
+      await reload();
+    } finally { setTimeout(() => setJob(null), 600); abort.current = null; }
   }
-  async function remove(b){
-    if (!(await ask(`¿Quitar "${b.original_name}" de la biblioteca del grupo?`))) return;
-    try { await api(`/groups/${libGroup}/backgrounds/${b.id}`, { method: 'DELETE' }); if (liveImageId === b.id) onClear(); reload(); } catch (e) { toast(e.message, 'error'); }
+  async function newFolder(){
+    const name = await askText('Nombre de la carpeta', { placeholder: 'Ej.: Prédica domingo, Avisos, Santa Cena', ok: 'Crear' });
+    if (!name?.trim()) return;
+    try { const f = await api(`/groups/${libGroup}/folders`, { method: 'POST', body: { name } }); await reload(); setFolder(f.id); }
+    catch (e) { toast(e.message, 'error'); }
   }
+  async function renameFolder(f){
+    const name = await askText('Nuevo nombre de la carpeta', { value: f.name, ok: 'Guardar' });
+    if (!name?.trim() || name === f.name) return;
+    try { await api(`/groups/${libGroup}/folders/${f.id}`, { method: 'PATCH', body: { name } }); reload(); } catch (e) { toast(e.message, 'error'); }
+  }
+  async function deleteFolder(f){
+    const n = raw.filter(b => b.folder_id === f.id).length;
+    if (!(await ask(n ? `¿Eliminar la carpeta "${f.name}" con sus ${n} ${n === 1 ? 'imagen' : 'imágenes'}? No se puede deshacer.` : `¿Eliminar la carpeta "${f.name}"?`, { danger: true, ok: 'Eliminar' }))) return;
+    try {
+      await api(`/groups/${libGroup}/folders/${f.id}`, { method: 'DELETE' });
+      if (raw.some(b => b.folder_id === f.id && b.id === liveImageId)) onClear();
+      if (folder === f.id) setFolder(null);
+      await reload(); toast('Carpeta eliminada');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  async function removeMany(ids){
+    const list = raw.filter(b => ids.includes(b.id));
+    if (!list.length) return;
+    if (!(await ask(list.length === 1 ? `¿Eliminar "${list[0].original_name}"? No se puede deshacer.` : `¿Eliminar ${list.length} imágenes? No se puede deshacer.`, { danger: true, ok: 'Eliminar' }))) return;
+    try {
+      for (const b of list) await api(`/groups/${libGroup}/backgrounds/${b.id}`, { method: 'DELETE' });
+      if (list.some(b => b.id === liveImageId)) onClear();
+      setSel(null); await reload(); toast(list.length === 1 ? 'Imagen eliminada' : `${list.length} imágenes eliminadas`);
+    } catch (e) { toast(e.message, 'error'); reload(); }
+  }
+  async function moveMany(ids, fid){
+    try {
+      for (const id of ids) await api(`/groups/${libGroup}/backgrounds/${id}`, { method: 'PATCH', body: { folder_id: fid || null } });
+      setSel(null); setMenu(null); await reload();
+      toast(`${ids.length === 1 ? 'Imagen movida' : `${ids.length} imágenes movidas`} a ${fid ? `"${folders.find(f => f.id === fid)?.name}"` : 'Sin carpeta'}`);
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const imgId = b => 'img:' + b.id;
-  return <aside className="present-panel">
-    <div className="pp-head"><b><ImageIcon size={16} /> Imágenes</b><button className="icon-btn dark" onClick={onClose}><X size={16} /></button></div>
-    {groups?.length > 1 && <label className="pp-row"><span>Biblioteca</span><select value={libGroup || ''} onChange={e => setLibGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
-    <div className={`media-drop ${drag ? 'over' : ''}`} onClick={() => !busy && input.current?.click()}
-      onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}>
-      {busy ? <><Loader2 className="spin" size={22} /> Subiendo…</> : <><Upload size={22} /><b>Subir imágenes de la computadora</b><small className="muted">Arrastralas acá o tocá para buscarlas · JPG, PNG, WEBP</small></>}
-      <input ref={input} type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" onChange={e => { add(e.target.files); e.target.value = ''; }} />
+  const moveTargets = [{ id: '', name: 'Sin carpeta' }, ...folders].filter(f => (f.id || null) !== folder);
+
+  return <aside className="present-panel media-panel" onClick={() => menu && setMenu(null)}>
+    <div className="pp-head"><b><FolderOpen size={16} /> Archivos</b><button className="icon-btn dark" onClick={onClose}><X size={16} /></button></div>
+    {groups?.length > 1 && <label className="pp-row"><span>Biblioteca del grupo</span><select value={libGroup || ''} onChange={e => setLibGroup(e.target.value)}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
+
+    {/* Ubicación: Archivos › carpeta */}
+    <div className="mf-crumb">
+      {folder ? <>
+        <button className="mf-back" onClick={() => { setFolder(null); setSel(null); }}><ArrowLeft size={15} /> Archivos</button>
+        <span className="mf-cur"><FolderIcon kind={cur?.kind} size={16} /><b title={cur?.name}>{cur?.name || 'Carpeta'}</b></span>
+        {cur && <span className="mf-tools"><button title="Cambiar el nombre" onClick={() => renameFolder(cur)}><Pencil size={14} /></button><button title="Eliminar la carpeta" onClick={() => deleteFolder(cur)}><Trash2 size={14} /></button></span>}
+      </> : <>
+        <span className="mf-cur"><FolderOpen size={16} /><b>Todos los archivos</b></span>
+        <button className="btn ghost-dark sm mf-new" onClick={newFolder} disabled={busy}><FolderPlus size={14} /> Nueva carpeta</button>
+      </>}
     </div>
-    {items.length > 1 && <label className="pp-row"><span>Orden</span><select value={sort} onChange={e => setSort(e.target.value)}>{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
-    {liveImageId && <div className="pp-foot"><span className="muted small">{liveCount > 1 ? <>Proyectando la imagen <b>{liveIndex + 1} de {liveCount}</b> · <kbd>→</kbd> o «Siguiente» pasa a la próxima</> : 'Hay una imagen en el proyector'}</span>
+
+    {/* Subir / importar */}
+    {job ? <div className="mf-job">
+      <div className="mf-job-top"><b title={job.title}>{job.title}</b><span>{job.pct}%</span></div>
+      <div className="mf-bar"><i style={{ width: `${job.pct}%` }} /></div>
+      <div className="mf-job-bot"><small>{job.step}</small>{job.pct < 100 && <button className="link-btn" onClick={() => abort.current?.abort()}>Cancelar</button>}</div>
+    </div> : <div className={`media-drop ${drag ? 'over' : ''}`} onClick={() => input.current?.click()}
+      onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}>
+      <Upload size={22} /><b>{folder ? `Subir a "${cur?.name || 'esta carpeta'}"` : 'Subir o importar archivos'}</b>
+      <small className="muted">Imágenes, <b>PDF</b> o <b>PowerPoint</b> · arrastralos acá o tocá para buscarlos{!folder && <><br />Cada PDF o PowerPoint queda en su propia carpeta, una imagen por diapositiva</>}</small>
+    </div>}
+    <input ref={input} type="file" hidden multiple accept={ACCEPT} onChange={e => { add(e.target.files); e.target.value = ''; }} />
+
+    {liveImageId && <div className="pp-foot"><span className="muted small">{liveCount > 1 ? <>Proyectando <b>{liveIndex + 1} de {liveCount}</b> · «Siguiente» o <kbd>→</kbd> pasa a la próxima</> : 'Hay una imagen en el proyector'}</span>
       <button className="btn ghost-dark sm" onClick={onClear}><X size={14} /> Quitar del proyector</button></div>}
-    {items.length ? <div className="media-grid">{items.map((b, n) => <div key={b.id} className={`media-item ${liveImageId === b.id ? 'live' : ''}`}>
-      <Thumb id={b.id} onClick={() => project(b)} title="Proyectar a pantalla completa" />
-      <div className="mi-name" title={b.original_name}><b className="mi-n">{n + 1}</b> {b.original_name}</div>
-      <div className="mi-acts">
-        <button onClick={() => project(b)} title="Proyectar a pantalla completa; con «Siguiente» se pasan las demás imágenes en este orden"><Radio size={11} /> Proyectar</button>
-        <button className={settings.theme === imgId(b) ? 'on' : ''} onClick={() => set({ theme: imgId(b), overlay: null })} title="Usar como fondo de la letra">Fondo</button>
-        <button className={settings.standbyTheme === imgId(b) ? 'on' : ''} onClick={() => set({ standbyTheme: imgId(b) })} title="Usar como fondo de la pantalla de espera">Espera</button>
-        <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => set({ logoImage: settings.logoImage === b.id ? '' : b.id })} title="Usar como logo (pantalla de espera, fondo con logo y esquina)">Logo</button>
-        <button onClick={() => remove(b)} title="Quitar de la biblioteca"><Trash2 size={11} /></button>
+
+    {/* Carpetas */}
+    {!folder && folders.length > 0 && <div className="mf-folders">{folders.map(f => <div key={f.id} className={`mf-folder k-${f.kind}`} role="button" tabIndex={0} onClick={() => { setFolder(f.id); setSel(null); }} onKeyDown={e => e.key === 'Enter' && setFolder(f.id)}>
+      <span className="mf-ic"><FolderIcon kind={f.kind} /></span>
+      <span className="mf-t"><b title={f.name}>{f.name}</b><small>{f.files} {f.files === 1 ? 'archivo' : 'archivos'}{f.kind === 'pptx' ? ' · PowerPoint' : f.kind === 'pdf' ? ' · PDF' : ''}</small></span>
+      <span className="mf-acts" onClick={e => e.stopPropagation()}><button title="Cambiar el nombre" onClick={() => renameFolder(f)}><Pencil size={13} /></button><button title="Eliminar" onClick={() => deleteFolder(f)}><Trash2 size={13} /></button></span>
+    </div>)}</div>}
+
+    {/* Barra de la lista */}
+    {items.length > 0 && <div className="mf-bar-row">
+      {folder ? <button className="btn gold sm" onClick={() => project(items[0])}><Play size={14} /> Proyectar desde el inicio</button>
+        : <><small className="muted">{folders.length ? 'Sin carpeta' : `${items.length} ${items.length === 1 ? 'imagen' : 'imágenes'}`}</small>
+          {items.length > 1 && <select className="mf-sort" value={sort} onChange={e => setSort(e.target.value)}>{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</>}
+      <button className={`btn ghost-dark sm mf-selbtn ${sel ? 'on' : ''}`} onClick={() => setSel(s => s ? null : new Set())}>{sel ? 'Listo' : <><CheckSquare size={14} /> Seleccionar</>}</button>
+    </div>}
+    {sel && <div className="mf-selbar">
+      <button className="link-btn" onClick={() => setSel(new Set(sel.size === items.length ? [] : items.map(b => b.id)))}>{sel.size === items.length ? 'Ninguna' : 'Todas'}</button>
+      <span>{sel.size} {sel.size === 1 ? 'seleccionada' : 'seleccionadas'}</span>
+      {sel.size > 0 && moveTargets.length > 0 && <label className="mf-move"><FolderInput size={14} /> Mover<select value="" onChange={e => { const v = e.target.value; e.target.value = ''; if (v !== '') moveMany([...sel], v === '-' ? null : v); }}>
+        <option value="">Mover a…</option>{moveTargets.map(f => <option key={f.id || '-'} value={f.id || '-'}>{f.name}</option>)}</select></label>}
+      {sel.size > 0 && <button className="btn sm mf-del" onClick={() => removeMany([...sel])}><Trash2 size={14} /> Eliminar</button>}
+    </div>}
+
+    {items.length ? <div className="media-grid">{items.map((b, n) => <div key={b.id} className={`media-item ${liveImageId === b.id ? 'live' : ''} ${sel?.has(b.id) ? 'picked' : ''}`}>
+      <div className="mi-wrap">
+        <Thumb id={b.id} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />
+        {sel && <button className="mi-check" onClick={() => toggle(b.id)}>{sel.has(b.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>}
+        {liveImageId === b.id && <span className="mi-live"><Radio size={11} /> En vivo</span>}
       </div>
-    </div>)}</div> : <p className="muted small">Todavía no hay imágenes. Subí fotos de la iglesia, paisajes, avisos o el logo. Quedan guardadas en el grupo para todos los integrantes.</p>}
-    <p className="muted small">Para una <b>prédica</b>: exportá las diapositivas como imágenes (Diapositiva1, Diapositiva2…), subilas todas juntas y proyectá la primera; con <kbd>→</kbd>, «Siguiente» o el control remoto pasás a la próxima. <kbd>Esc</kbd> vuelve a la letra.</p>
-    <p className="muted small">Ideal: imágenes horizontales de 1920×1080. Las grandes se achican solas antes de subir.</p>
+      <div className="mi-name" title={b.original_name}><b className="mi-n">{n + 1}</b> {b.original_name}</div>
+      {!sel && <div className="mi-acts">
+        <button className="mi-go" onClick={() => project(b)} title="Proyectar a pantalla completa; con «Siguiente» se pasan las demás en este orden"><Radio size={11} /> Proyectar</button>
+        <button className="mi-more" onClick={e => { e.stopPropagation(); setMenu(m => m === b.id ? null : b.id); }} title="Más opciones"><MoreVertical size={14} /></button>
+        {menu === b.id && <div className="mi-menu" onClick={e => e.stopPropagation()}>
+          <button className={settings.theme === imgId(b) ? 'on' : ''} onClick={() => { set({ theme: imgId(b), overlay: null }); setMenu(null); }}>Usar de fondo de la letra</button>
+          <button className={settings.standbyTheme === imgId(b) ? 'on' : ''} onClick={() => { set({ standbyTheme: imgId(b) }); setMenu(null); }}>Usar en la pantalla de espera</button>
+          <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => { set({ logoImage: settings.logoImage === b.id ? '' : b.id }); setMenu(null); }}>{settings.logoImage === b.id ? 'Dejar de usar como logo' : 'Usar como logo'}</button>
+          {moveTargets.length > 0 && <label className="mi-menu-move">Mover a…<select value="" onChange={e => { const v = e.target.value; if (v !== '') moveMany([b.id], v === '-' ? null : v); }}>
+            <option value="">Elegir carpeta</option>{moveTargets.map(f => <option key={f.id || '-'} value={f.id || '-'}>{f.name}</option>)}</select></label>}
+          <button className="danger" onClick={() => { setMenu(null); removeMany([b.id]); }}><Trash2 size={13} /> Eliminar</button>
+        </div>}
+      </div>}
+    </div>)}</div> : !job && <p className="muted small mf-empty">{folder ? 'Esta carpeta está vacía. Subí imágenes, un PDF o un PowerPoint.' : folders.length ? '' : 'Todavía no hay archivos. Creá una carpeta (por ejemplo «Prédica del domingo») y subí imágenes, un PDF o una presentación de PowerPoint.'}</p>}
+    <p className="muted small">Para una <b>prédica</b>: importá el PowerPoint o el PDF, abrí su carpeta y tocá <b>Proyectar desde el inicio</b>; con «Siguiente», <kbd>→</kbd> o el control remoto pasás de diapositiva. <kbd>Esc</kbd> vuelve a la letra.</p>
   </aside>;
 }

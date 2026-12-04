@@ -1,0 +1,83 @@
+/* =================== Archivos para proyectar (carpetas, PDF, PowerPoint) =================== */
+.present-panel.media-panel{width:400px}
+@media (max-width:1100px){.present-panel.media-panel{width:auto}}
+
+.mf-crumb{display:flex;align-items:center;gap:8px;margin:6px 0 10px;min-height:34px}
+.mf-crumb .mf-cur{display:flex;align-items:center;gap:6px;min-width:0;flex:1;color:#e6ecf4}
+.mf-crumb .mf-cur svg{color:var(--gold-2);flex:none}
+.mf-crumb .mf-cur b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.mf-back{display:inline-flex;align-items:center;gap:4px;flex:none;border:1px solid #ffffff1f;background:#ffffff10;color:#cfd8e4;border-radius:999px;padding:5px 10px 5px 8px;font:inherit;font-size:12.5px;cursor:pointer}
+.mf-back:hover{background:#ffffff1c;color:#fff}
+.mf-tools{display:flex;gap:4px;flex:none}
+.mf-tools button,.mf-acts button{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:0;background:#ffffff10;color:#cfd8e4;cursor:pointer}
+.mf-tools button:hover,.mf-acts button:hover{background:#ffffff22;color:#fff}
+.present-panel .btn.mf-new{margin:0;flex:none}
+
+.mf-folders{display:grid;gap:6px;margin:10px 0}
+.mf-folder{display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:#ffffff08;border:1px solid #ffffff14;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.mf-folder:hover{background:#ffffff10;border-color:color-mix(in srgb,var(--gold) 55%,transparent)}
+.mf-folder:active{transform:scale(.99)}
+.mf-ic{display:grid;place-items:center;width:40px;height:40px;border-radius:11px;flex:none;background:color-mix(in srgb,var(--gold) 22%,transparent);color:var(--gold-2)}
+.mf-folder.k-pptx .mf-ic{background:#d2481c2e;color:#ff8a5c}
+.mf-folder.k-pdf .mf-ic{background:#e5484d2b;color:#ff7b80}
+.mf-t{display:grid;min-width:0;flex:1}
+.mf-t b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.mf-t small{color:#8fa0b6;font-size:12px}
+.mf-acts{display:flex;gap:4px;opacity:.75}
+.mf-folder:hover .mf-acts{opacity:1}
+
+/* Progreso de importación */
+.mf-job{border:1px solid color-mix(in srgb,var(--gold) 45%,transparent);border-radius:14px;padding:12px 14px;background:linear-gradient(135deg,color-mix(in srgb,var(--gold) 14%,transparent),#ffffff06);display:grid;gap:8px}
+.mf-job-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.mf-job-top b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.mf-job-top span{font-size:22px;font-weight:800;color:var(--gold-2);font-variant-numeric:tabular-nums}
+.mf-bar{height:8px;border-radius:5px;background:#ffffff14;overflow:hidden}
+.mf-bar i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,var(--gold),var(--gold-2));transition:width .3s ease;position:relative;overflow:hidden}
+.mf-bar i::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff66,transparent);animation:mf-shine 1.2s linear infinite}
+@keyframes mf-shine{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.mf-job-bot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mf-job-bot small{color:#c9d4e3}
+.mf-job-bot .link-btn{color:#f2a7a7;font-size:12.5px}
+
+.mf-bar-row{display:flex;align-items:center;gap:8px;margin:12px 0 4px;flex-wrap:wrap}
+.mf-bar-row>small{flex:1;white-space:nowrap}
+.present-panel .mf-bar-row .btn{margin:0}
+.mf-bar-row .btn.gold{flex:1}
+.mf-sort{background:#1a2433;color:#fff;border:1px solid #33445a;border-radius:7px;padding:5px;font:inherit;font-size:12.5px;max-width:170px}
+.mf-selbtn.on{background:var(--gold);color:#1b1404;border-color:var(--gold)}
+.mf-selbar{position:sticky;top:34px;z-index:3;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:#16233a;border:1px solid #33445a;font-size:13px;margin:6px 0}
+.mf-selbar>span{flex:1}
+.present-panel .mf-selbar .btn{margin:0}
+.mf-del{background:#e5484d;border-color:#e5484d;color:#fff}
+.mf-move{position:relative;display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;background:#ffffff12;cursor:pointer;font-size:12.5px}
+.mf-move select{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.mf-empty{margin:14px 2px}
+
+/* Imágenes */
+.media-panel .media-grid{gap:10px}
+.media-item{position:relative;transition:border-color .15s,box-shadow .15s}
+.media-item.picked{border-color:var(--gold-2);box-shadow:0 0 0 2px color-mix(in srgb,var(--gold) 50%,transparent)}
+.mi-wrap{position:relative}
+.media-item .mi-img.broken{display:grid;place-items:center;align-content:center;gap:4px;color:#f2a7a7;background:repeating-linear-gradient(45deg,#2a1518,#2a1518 8px,#241216 8px,#241216 16px)}
+.media-item .mi-img.broken small{font-size:11px}
+.mi-check{position:absolute;top:6px;left:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:8px;border:0;background:#000a;color:#fff;cursor:pointer}
+.media-item.picked .mi-check{background:var(--gold);color:#1b1404}
+.mi-live{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:999px;background:#3ecf8e;color:#062616}
+.media-item .mi-acts{position:relative;display:flex;gap:4px;padding:5px}
+.media-item .mi-acts .mi-go{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-weight:700}
+.media-item .mi-acts .mi-more{flex:none;width:30px;display:grid;place-items:center}
+.mi-menu{position:absolute;right:4px;top:calc(100% - 2px);z-index:10;min-width:210px;display:grid;padding:6px;border-radius:12px;background:#15202f;border:1px solid #33445a;box-shadow:0 14px 34px #000a;animation:pp-fade .12s ease}
+.media-item .mi-menu button,.mi-menu-move{display:flex;align-items:center;gap:6px;width:100%;text-align:left;padding:9px 10px;border-radius:8px;border:0;background:none;color:#e6ecf4;font:inherit;font-size:13px;cursor:pointer;flex:none}
+.media-item .mi-menu button:hover,.mi-menu-move:hover{background:#ffffff12}
+.media-item .mi-menu button.on{color:var(--gold-2);background:none}
+.media-item .mi-menu button.on::after{content:'✓';margin-left:auto}
+.media-item .mi-menu button.danger{color:#ff8a8f}
+.mi-menu-move{position:relative}
+.mi-menu-move select{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.media-grid .media-item:nth-child(2n+1) .mi-menu{right:auto;left:4px}
+
+@media (max-width:760px){
+  .present-wrap .present-panel.media-panel{width:auto}
+  .mf-selbar{top:40px}
+  .mi-menu{min-width:190px}
+}
