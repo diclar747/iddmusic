@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderOpen, Folder, FolderPlus, X, Upload, Trash2, Radio, ArrowLeft, Pencil, Play, Presentation, FileText, CheckSquare, Square, ImageOff, MoreVertical, FolderInput } from 'lucide-react';
+import { FolderOpen, Folder, FolderPlus, X, Upload, Trash2, Radio, ArrowLeft, Pencil, Play, Presentation, FileText, CheckSquare, Square, ImageOff, MoreVertical, FolderInput, Download, Image as ImageIcon, Coffee, Star } from 'lucide-react';
 import { api, protectedUrl } from '../api.js';
 import { useToast } from '../ui.jsx';
 import { ask, askText } from '../lib/dialog.jsx';
@@ -32,7 +32,9 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
   const cur = folders.find(f => f.id === folder) || null;
   const items = useMemo(() => folder ? raw.filter(b => b.folder_id === folder).sort(byPos) : sortImages(raw.filter(b => !b.folder_id || !folders.some(f => f.id === b.folder_id)), sort), [raw, folders, folder, sort]);
   const [sel, setSel] = useState(null);          // null = sin modo selección; Set con ids
-  const [menu, setMenu] = useState(null);        // id de la imagen con el menú abierto
+  const [menu, setMenu] = useState(null);        // { id, up } de la imagen con el menú abierto
+  const [broken, setBroken] = useState(() => new Set()); // imágenes cuyo archivo ya no está
+  const markBroken = id => setBroken(s => s.has(id) ? s : new Set(s).add(id));
   const [job, setJob] = useState(null);          // { title, step, pct }
   const abort = useRef(null);
   const [drag, setDrag] = useState(false);
@@ -99,6 +101,25 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
       toast(`${ids.length === 1 ? 'Imagen movida' : `${ids.length} imágenes movidas`} a ${fid ? `"${folders.find(f => f.id === fid)?.name}"` : 'Sin carpeta'}`);
     } catch (e) { toast(e.message, 'error'); }
   }
+  function openMenu(e, b){
+    e.stopPropagation();
+    if (menu?.id === b.id) { setMenu(null); return; }
+    // Se abre hacia arriba si abajo no hay lugar dentro del panel (y arriba sí).
+    const r = e.currentTarget.getBoundingClientRect(), p = e.currentTarget.closest('.present-panel')?.getBoundingClientRect();
+    const need = broken.has(b.id) ? 80 : 400;
+    setMenu({ id: b.id, up: !!p && p.bottom - r.bottom < need && r.top - p.top > need });
+  }
+  async function renameImage(b){
+    const name = await askText('Nuevo nombre de la imagen', { value: b.original_name, ok: 'Guardar' });
+    if (!name?.trim() || name === b.original_name) return;
+    try { await api(`/groups/${libGroup}/backgrounds/${b.id}`, { method: 'PATCH', body: { name } }); reload(); } catch (e) { toast(e.message, 'error'); }
+  }
+  async function download(b){
+    try {
+      const url = await protectedUrl(`/files/backgrounds/${b.id}`);
+      const a = document.createElement('a'); a.href = url; a.download = b.original_name || 'imagen.jpg'; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { toast(e.message, 'error'); }
+  }
   const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const imgId = b => 'img:' + b.id;
   const moveTargets = [{ id: '', name: 'Sin carpeta' }, ...folders].filter(f => (f.id || null) !== folder);
@@ -158,21 +179,28 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
 
     {items.length ? <div className="media-grid">{items.map((b, n) => <div key={b.id} className={`media-item ${liveImageId === b.id ? 'live' : ''} ${sel?.has(b.id) ? 'picked' : ''}`}>
       <div className="mi-wrap">
-        <Thumb id={b.id} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />
+        <Thumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />
         {sel && <button className="mi-check" onClick={() => toggle(b.id)}>{sel.has(b.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>}
         {liveImageId === b.id && <span className="mi-live"><Radio size={11} /> En vivo</span>}
       </div>
       <div className="mi-name" title={b.original_name}><b className="mi-n">{n + 1}</b> {b.original_name}</div>
       {!sel && <div className="mi-acts">
         <button className="mi-go" onClick={() => project(b)} title="Proyectar a pantalla completa; con «Siguiente» se pasan las demás en este orden"><Radio size={11} /> Proyectar</button>
-        <button className="mi-more" onClick={e => { e.stopPropagation(); setMenu(m => m === b.id ? null : b.id); }} title="Más opciones"><MoreVertical size={14} /></button>
-        {menu === b.id && <div className="mi-menu" onClick={e => e.stopPropagation()}>
-          <button className={settings.theme === imgId(b) ? 'on' : ''} onClick={() => { set({ theme: imgId(b), overlay: null }); setMenu(null); }}>Usar de fondo de la letra</button>
-          <button className={settings.standbyTheme === imgId(b) ? 'on' : ''} onClick={() => { set({ standbyTheme: imgId(b) }); setMenu(null); }}>Usar en la pantalla de espera</button>
-          <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => { set({ logoImage: settings.logoImage === b.id ? '' : b.id }); setMenu(null); }}>{settings.logoImage === b.id ? 'Dejar de usar como logo' : 'Usar como logo'}</button>
-          {moveTargets.length > 0 && <label className="mi-menu-move">Mover a…<select value="" onChange={e => { const v = e.target.value; if (v !== '') moveMany([b.id], v === '-' ? null : v); }}>
-            <option value="">Elegir carpeta</option>{moveTargets.map(f => <option key={f.id || '-'} value={f.id || '-'}>{f.name}</option>)}</select></label>}
-          <button className="danger" onClick={() => { setMenu(null); removeMany([b.id]); }}><Trash2 size={13} /> Eliminar</button>
+        <button className={`mi-more ${menu?.id === b.id ? 'on' : ''}`} onClick={e => openMenu(e, b)} title="Más opciones"><MoreVertical size={14} /></button>
+        {menu?.id === b.id && <div className={`mi-menu ${menu.up ? 'up' : ''}`} onClick={e => e.stopPropagation()}>
+          {broken.has(b.id) ? <p className="mi-menu-note">El archivo de esta imagen ya no está en el servidor. Eliminala de la biblioteca.</p> : <>
+            <button onClick={() => { setMenu(null); project(b); }}><Radio size={14} /> Proyectar</button>
+            <button onClick={() => { setMenu(null); renameImage(b); }}><Pencil size={14} /> Cambiar el nombre</button>
+            <hr />
+            <button className={settings.theme === imgId(b) ? 'on' : ''} onClick={() => { set({ theme: imgId(b), overlay: null }); setMenu(null); }}><ImageIcon size={14} /> Fondo de la letra</button>
+            <button className={settings.standbyTheme === imgId(b) ? 'on' : ''} onClick={() => { set({ standbyTheme: imgId(b) }); setMenu(null); }}><Coffee size={14} /> Fondo de la pantalla de espera</button>
+            <button className={settings.logoImage === b.id ? 'on' : ''} onClick={() => { set({ logoImage: settings.logoImage === b.id ? '' : b.id }); setMenu(null); }}><Star size={14} /> {settings.logoImage === b.id ? 'Dejar de usar como logo' : 'Usar como logo'}</button>
+            <hr />
+            {moveTargets.length > 0 && <label className="mi-menu-move"><FolderInput size={14} /> Mover a otra carpeta<select value="" onChange={e => { const v = e.target.value; if (v !== '') moveMany([b.id], v === '-' ? null : v); }}>
+              <option value="">Elegir carpeta</option>{moveTargets.map(f => <option key={f.id || '-'} value={f.id || '-'}>{f.name}</option>)}</select></label>}
+            <button onClick={() => { setMenu(null); download(b); }}><Download size={14} /> Descargar</button>
+          </>}
+          <button className="danger" onClick={() => { setMenu(null); removeMany([b.id]); }}><Trash2 size={14} /> Eliminar</button>
         </div>}
       </div>}
     </div>)}</div> : !job && <p className="muted small mf-empty">{folder ? 'Esta carpeta está vacía. Subí imágenes, un PDF o un PowerPoint.' : folders.length ? '' : 'Todavía no hay archivos. Creá una carpeta (por ejemplo «Prédica del domingo») y subí imágenes, un PDF o una presentación de PowerPoint.'}</p>}

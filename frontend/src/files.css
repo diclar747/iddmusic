@@ -81,3 +81,16 @@
   .mf-selbar{top:40px}
   .mi-menu{min-width:190px}
 }
+
+/* Menú ⋮ de cada imagen: la tarjeta no lo recorta y queda encima de las demás */
+.media-panel .media-item{overflow:visible}
+.media-panel .media-item .mi-wrap{border-radius:10px 10px 0 0;overflow:hidden}
+.media-panel .media-item:has(.mi-menu){z-index:20}
+.media-panel .mi-menu{min-width:232px;max-width:calc(100vw - 40px)}
+.media-panel .mi-menu.up{top:auto;bottom:calc(100% - 2px)}
+.media-panel .mi-menu hr{border:0;border-top:1px solid #ffffff14;margin:4px 6px}
+.media-panel .mi-menu svg{flex:none;color:#8fa0b6}
+.media-panel .mi-menu button.on svg{color:var(--gold-2)}
+.media-panel .mi-menu button.danger svg{color:#ff8a8f}
+.media-panel .mi-menu-note{margin:4px 6px 6px;font-size:12.5px;color:#f2a7a7;line-height:1.4}
+.media-item .mi-acts .mi-more.on{background:var(--gold);color:#1b1404}
