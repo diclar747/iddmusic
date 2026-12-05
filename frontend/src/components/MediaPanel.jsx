@@ -6,11 +6,11 @@ import { ask, askText } from '../lib/dialog.jsx';
 import { importFiles, isImage, isPdf, isOffice, isVideo, isVideoItem, videoUrl } from '../lib/media.js';
 import { mediaThemeId } from '../lib/themes.js';
 
-function VideoThumb({ id, onClick, title, onBroken }){
+function VideoThumb({ id, onClick, title, onBroken, missing }){
   const [url, setUrl] = useState(null);
   const [len, setLen] = useState('');
-  const [broken, setBroken] = useState(false);
-  useEffect(() => { let ok = true; videoUrl(id).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
+  const [broken, setBroken] = useState(!!missing);
+  useEffect(() => { if (missing) return; let ok = true; videoUrl(id).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
   const fail = () => { setBroken(true); onBroken?.(id); };
   const meta = e => { const d = e.currentTarget.duration; if (isFinite(d)) setLen(`${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`); };
   if (broken) return <button className="mi-img broken" onClick={onClick} title="El archivo de este video ya no está en el servidor: conviene eliminarlo"><ImageOff size={22} /><small>No disponible</small></button>;
@@ -20,10 +20,10 @@ function VideoThumb({ id, onClick, title, onBroken }){
   </button>;
 }
 
-function Thumb({ id, onClick, title, onBroken }){
+function Thumb({ id, onClick, title, onBroken, missing }){
   const [url, setUrl] = useState(null);
-  const [broken, setBroken] = useState(false);
-  useEffect(() => { let ok = true; protectedUrl(`/files/backgrounds/${id}`).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
+  const [broken, setBroken] = useState(!!missing);
+  useEffect(() => { if (missing) return; let ok = true; protectedUrl(`/files/backgrounds/${id}`).then(u => ok && setUrl(u)).catch(() => { if (ok) { setBroken(true); onBroken?.(id); } }); return () => { ok = false; }; }, [id]);
   if (broken) return <button className="mi-img broken" onClick={onClick} title="El archivo de esta imagen ya no está en el servidor: conviene eliminarla"><ImageOff size={22} /><small>No disponible</small></button>;
   return <button className="mi-img" style={{ backgroundImage: url ? `url(${url})` : 'none' }} onClick={onClick} title={title} />;
 }
@@ -56,7 +56,9 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
   const input = useRef(null);
   const busy = !!job;
 
-  const project = b => onProject(b, items);
+  const isBroken = b => b.missing || broken.has(b.id);
+  // Al proyectar una carpeta o la biblioteca se saltan los archivos que ya no están en el servidor.
+  const project = b => { if (isBroken(b)) { toast('El archivo de esta imagen ya no está en el servidor. Eliminala y volvé a subirla.', 'error'); return; } onProject(b, items.filter(x => !isBroken(x))); };
   async function add(list){
     const files = [...list];
     if (!files.length) return;
@@ -121,7 +123,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
     if (menu?.id === b.id) { setMenu(null); return; }
     // Se abre hacia arriba si abajo no hay lugar dentro del panel (y arriba sí).
     const r = e.currentTarget.getBoundingClientRect(), p = e.currentTarget.closest('.present-panel')?.getBoundingClientRect();
-    const need = broken.has(b.id) ? 80 : 400;
+    const need = isBroken(b) ? 80 : 400;
     setMenu({ id: b.id, up: !!p && p.bottom - r.bottom < need && r.top - p.top > need });
   }
   async function renameImage(b){
@@ -194,7 +196,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
 
     {items.length ? <div className="media-grid">{items.map((b, n) => <div key={b.id} className={`media-item ${liveImageId === b.id ? 'live' : ''} ${sel?.has(b.id) ? 'picked' : ''}`}>
       <div className="mi-wrap">
-        {isVideoItem(b) ? <VideoThumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar el video" /> : <Thumb id={b.id} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />}
+        {isVideoItem(b) ? <VideoThumb id={b.id} missing={b.missing} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar el video" /> : <Thumb id={b.id} missing={b.missing} onBroken={markBroken} onClick={() => sel ? toggle(b.id) : project(b)} title="Proyectar a pantalla completa" />}
         {sel && <button className="mi-check" onClick={() => toggle(b.id)}>{sel.has(b.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>}
         {liveImageId === b.id && <span className="mi-live"><Radio size={11} /> En vivo</span>}
       </div>
@@ -203,7 +205,7 @@ export default function MediaPanel({ groups, libGroup, setLibGroup, items: raw, 
         <button className="mi-go" onClick={() => project(b)} title="Proyectar a pantalla completa; con «Siguiente» se pasan las demás en este orden"><Radio size={11} /> Proyectar</button>
         <button className={`mi-more ${menu?.id === b.id ? 'on' : ''}`} onClick={e => openMenu(e, b)} title="Más opciones"><MoreVertical size={14} /></button>
         {menu?.id === b.id && <div className={`mi-menu ${menu.up ? 'up' : ''}`} onClick={e => e.stopPropagation()}>
-          {broken.has(b.id) ? <p className="mi-menu-note">El archivo de esta imagen ya no está en el servidor. Eliminala de la biblioteca.</p> : <>
+          {isBroken(b) ? <p className="mi-menu-note">El archivo de esta imagen ya no está en el servidor. Eliminala de la biblioteca.</p> : <>
             <button onClick={() => { setMenu(null); project(b); }}><Radio size={14} /> Proyectar</button>
             <button onClick={() => { setMenu(null); renameImage(b); }}><Pencil size={14} /> Cambiar el nombre</button>
             <hr />

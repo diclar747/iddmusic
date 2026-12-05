@@ -156,7 +156,9 @@ r.get('/:id/activity', async (req, res) => {
 /* ---------- Fondos de proyección ---------- */
 r.get('/:id/backgrounds', async (req, res) => {
   await requireMember(req.user, req.params.id);
-  const q = await db.query('SELECT id, original_name, mime_type, created_at, folder_id, position FROM group_backgrounds WHERE group_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  const q = await db.query('SELECT id, original_name, mime_type, created_at, folder_id, position, storage_name FROM group_backgrounds WHERE group_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  // Archivos que ya no están en el disco (p. ej. subidos antes de una migración): se marcan para no proyectarlos.
+  for (const row of q.rows) { row.missing = !fs.existsSync(path.join(uploadDir, path.basename(row.storage_name || ''))); delete row.storage_name; }
   const f = await db.query(`SELECT f.id, f.name, f.kind, f.created_at, (SELECT count(*)::int FROM group_backgrounds b WHERE b.folder_id=f.id) files
     FROM media_folders f WHERE f.group_id=$1 ORDER BY lower(f.name)`, [req.params.id]);
   res.json({ items: q.rows, folders: f.rows });
